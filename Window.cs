@@ -327,7 +327,7 @@ class MainForm : Window
 
         c = NewPage(end, "The app itself."); g = NewGroup(c, "General"); Num(g, "Stop by itself after", "", "AutoStopMin", 0, 1440, 10, "min", "never"); Flip(g, "Shrink while it runs", "A small window at the side, so it does not cover the game or the chat.", "Shrink");
         Flip(g, "Look for updates", "This is version " + Updater.Say(Updater.Now) + ".", "Updates");
-        g = NewGroup(c, "Hotkeys"); string[] jobs = { "Start and stop", "Restart the app", "Calibrate", "Quit at once" }; for (int i = 0; i < 4; i++) { int k = i; keys[i] = Soft(Hotkey.Name(Hotkey.Of(cfg, i))); keys[i].Click += delegate { int was = waiting; StopWaiting(); if (was != k) { waiting = k; keys[k].Content = "Press a key"; keys[k].Foreground = Sea.Coral; } }; g.Add(jobs[i], i == 0 ? "Click, then press the new key. Letters only work while Coconet is in front, F keys work anywhere." : i == 1 ? "Only while Coconet is in front, unless it is an F key." : "", keys[i]); }
+        g = NewGroup(c, "Hotkeys"); string[] jobs = { "Start and stop", "Restart the app", "Calibrate", "Quit at once" }; for (int i = 0; i < 4; i++) { int k = i; keys[i] = Soft(Hotkey.Name(Hotkey.Of(cfg, i))); keys[i].Click += delegate { int was = waiting; StopWaiting(); if (was != k) { waiting = k; keys[k].Content = "Press a key"; keys[k].Foreground = Sea.Coral; } }; g.Add(jobs[i], i == 0 ? "Click, then press the new key. Letters are ignored while you chat." : "", keys[i]); }
         if (Shop.BuyPage != "") { g = NewGroup(c, "More"); Button more = Soft("Get Plus"); more.Click += delegate { Web.Open(Shop.BuyPage); }; g.Add("Coconet Plus", "", more); }
     }
     static Border Field(Control inside) { Border b = new Border(); b.Width = 190; b.Height = 36; b.Background = Sea.Field; b.CornerRadius = new CornerRadius(12); b.Padding = new Thickness(10, 0, 10, 0); b.Child = inside; return b; }
@@ -379,12 +379,29 @@ class MainForm : Window
     {
         bool stop = Worker.Pasting || waiting >= 0; F.Keys[] k = new F.Keys[4]; bool[] hit = new bool[4]; D.Rectangle r; for (int i = 0; i < 4; i++) k[i] = Hotkey.Of(cfg, i);
         for (int i = 0; i < 4; i++) { bool now = Hotkey.Down(k[i]); hit[i] = now && !held[i] && !stop; held[i] = now || stop; }
+        int tick = Environment.TickCount; bool wrote = Wrote(tick);
+        if (pending >= 0) { if (wrote || stop) pending = -1; else if (tick - pendingAt > 350) { int p = pending; pending = -1; if (p == 1) Restart(); else Toggle(false); return; } }
         for (int i = 0; i < 4; i++)
         {
             // Keys that also write something only count in Roblox and in this app, and not together with Ctrl, Alt or the Windows key.
-            if (!hit[i] || !(k[i] >= F.Keys.F1 && k[i] <= F.Keys.F12) && (Hotkey.WithOthers || !(IsActive ? !Typing : i > 1 && Worker.Focused(out r)))) continue;
+            if (!hit[i] || !(k[i] >= F.Keys.F1 && k[i] <= F.Keys.F12) && (Hotkey.WithOthers || !(IsActive ? !Typing : Worker.Focused(out r)))) continue;
+            // In the game the same letter may be meant for the chat. While the macro fishes nobody can chat, so it counts at once; otherwise only when nothing else is written around it.
+            if (i < 2 && !IsActive && Hotkey.Letter(k[i]) && !(worker.Running && !worker.WatchOnly && cfg.Passive != "On")) { pending = !chat && tick - wroteAt > 1500 && !wrote ? i : -1; pendingAt = wroteAt = tick; return; }
             if (i == 3) { worker.Stop(); SaveCfg(); Environment.Exit(0); } else if (i == 2) Calibrate(); else if (i == 1) Restart(); else Toggle(false); return;
         }
+    }
+    // Notices chatting in the game: "/" opens the chat, Enter, Esc or a click ends it, and words are letters shortly after one another. Nothing of it is kept.
+    int pending = -1, pendingAt, wroteAt = Environment.TickCount - 5000, chatAt; bool chat; readonly bool[] lay = new bool[256];
+    bool Wrote(int now)
+    {
+        bool any = false; F.Keys a = Hotkey.Of(cfg, 0), b = Hotkey.Of(cfg, 1);
+        for (int c = 0; c < 32; c++)
+        {
+            int key = c < 26 ? 65 + c : c == 26 ? 0x20 : c == 27 ? 0x08 : c == 28 ? 0x0D : c == 29 ? 0x1B : c == 30 ? 0xBF : 0x01; if (key == (int)a || key == (int)b) continue; // those two are looked at by Listen
+            bool down = Hotkey.Down((F.Keys)key), hit = down && !lay[key]; lay[key] = down; if (!hit) continue;
+            if (key == 0xBF) { chat = true; chatAt = now; } else if (key == 0x0D || key == 0x1B || key == 0x01) { chat = false; if (key == 0x0D) any = true; } else { any = true; if (chat) chatAt = now; if (c < 26 && "WASD".IndexOf((char)key) < 0) wroteAt = now; } // walking is not writing
+        }
+        if (chat && now - chatAt > 20000) chat = false; return any;
     }
     static bool Typing { get { TextBox t = Keyboard.FocusedElement as TextBox; return t != null && (string)t.Tag != "number" || Keyboard.FocusedElement is PasswordBox; } }
 
