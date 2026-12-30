@@ -73,6 +73,13 @@ static class RodName
     public static bool IsBanned(string text) { return Off(text, "Stellarwave") <= 9 || Off(text, "Stellarwave Melody") <= 15; }
     public static string Match(string text) { foreach (string s in Special) if (Off(text, s) <= (s.Length > 9 ? 5 : 4) && !(s == "Requiem" && Off(text, "Equipment") <= 8)) return s; return ""; } // the Equipment Bag nearly spells Requiem
 
+    // The game is in English. On a PC in another language the reader for that one may not know these letters, so take the best one there is.
+    static Windows.Media.Ocr.OcrEngine Reader()
+    {
+        Windows.Globalization.Language latin = null; foreach (Windows.Globalization.Language l in Windows.Media.Ocr.OcrEngine.AvailableRecognizerLanguages) { if (l.LanguageTag.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return Windows.Media.Ocr.OcrEngine.TryCreateFromLanguage(l); if (latin == null && l.Script == "Latn") latin = l; }
+        return latin != null ? Windows.Media.Ocr.OcrEngine.TryCreateFromLanguage(latin) : Windows.Media.Ocr.OcrEngine.TryCreateFromUserProfileLanguages();
+    }
+
     // The words in a picture, each with its box.
     static List<KeyValuePair<string, RectangleF>> Words(Bitmap src, int scale)
     {
@@ -85,8 +92,8 @@ static class RodName
             Windows.Storage.Streams.DataWriter dw = new Windows.Storage.Streams.DataWriter(); dw.WriteBytes(bytes);
             using (Windows.Graphics.Imaging.SoftwareBitmap sb = Windows.Graphics.Imaging.SoftwareBitmap.CreateCopyFromBuffer(dw.DetachBuffer(), Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, w, h))
             {
-                if (engine == null) engine = Windows.Media.Ocr.OcrEngine.TryCreateFromUserProfileLanguages();
-                if (engine == null) { Error = "Windows has no text reader installed for your language"; return found; }
+                if (engine == null) engine = Reader();
+                if (engine == null) { Error = "Windows has no text reader for it. Add English under Windows Settings, Time & language, Language"; return found; }
                 Windows.Foundation.IAsyncOperation<Windows.Media.Ocr.OcrResult> op = engine.RecognizeAsync(sb);
                 for (int i = 0; op.Status == Windows.Foundation.AsyncStatus.Started && i < 1000; i++) Thread.Sleep(2);
                 foreach (Windows.Media.Ocr.OcrLine line in op.GetResults().Lines)
@@ -169,6 +176,7 @@ static class RodName
         name = kind = ""; filled = 0; List<string> slots; double slot; try { slot = Slot(shot, game); } catch (Exception e) { Error = e.Message; slot = 69.3; } using (Bitmap b = shot(Hotbar(game, slot))) slots = Slots(b);
         foreach (string t in slots) if (IsBanned(t)) return false;
         if (IsBanned(string.Join(" ", slots.ToArray()))) return false;
+        foreach (string t in slots) if (Letters(t).Contains("prog") || Letters(t).Contains("ressspe")) return true; // "+50% Progress Speed" under an open reel is no rod
         foreach (string t in slots) { if (t.Length > 3) filled++; if (name == "" && t.Length > 3) name = t; if (kind == "" && Match(t) != "") { kind = Match(t); name = t; } }
         if (kind == "") // no mini-game rod in the usual places: look along the whole bottom before calling it a regular one
         {
@@ -662,23 +670,32 @@ class Beams : MiniGame
 // The action key has to be pressed as the line crosses the big hole in the middle.
 class Judgement : MiniGame
 {
-    const double Middle = 960, Left = 733, Right = 1185, Top = 545, Low1 = 615; // on a 1920 x 1009 game window at 0,23
-    public double Cursor; double since = -1, lastBadge = -1, tapped = -9; double[] most; readonly List<double[]> line = new List<double[]>();
+    // The knife hangs a fixed way above the panel, whatever the shape of the window. The sign with the key name is still looked for a bit
+    // above and below that, as the panel's own place is only known to a few pixels, and the knife is found from there.
+    const double Middle = 960, Left = 733, Right = 1185, High = -179, Reach = 34, Top = -136, Low1 = -66; // across: on a 1920 wide game; High: the middle of the sign from the top of the track; the rest: from the middle of the sign
+    public double Cursor, Sign = double.NaN; double since = -1, lastBadge = -1, tapped = -9; double[] most; readonly List<double[]> line = new List<double[]>();
     public Judgement() { Doing = "waiting for the knife"; }
-    public override Rectangle Area(Rectangle track) { double k = track.Width / 778.0; return new Rectangle(track.X + (int)(140 * k), track.Y - (int)(330 * k), (int)(500 * k), (int)(170 * k)); }
+    public override Rectangle Area(Rectangle track) { double k = track.Width / 778.0, y = High; return new Rectangle(track.X + (int)(140 * k), track.Y + (int)((y + Top - Reach - 4) * k), (int)(500 * k), (int)((Reach * 2 - Top + 30) * k)); }
 
     static double X(View v, double x) { return v.Track.X + (x - 571) * v.K; }
-    static double Y(View v, double y) { return v.Track.Y + (y - 868) * v.K; }
+    static double Y(View v, double y) { return v.Track.Y + y * v.K; }
 
-    // The key name under the knife: a white label with dark letters on a dark diamond.
-    static bool Badge(View v)
+    // The key name under the knife: a white label with dark letters on a dark diamond. y: its middle. Returns how white it is, or 0.
+    static double Badge(View v, double y0)
     {
         int white = 0, dark = 0, n = 0, side = 0, sides = 0;
-        for (double y = 674; y <= 688; y += 1.5) for (double x = 930; x <= 992; x += 1.5) { int p = v.At(X(v, x), Y(v, y)); if (p == -1) return false; int l = View.Lum(p); n++; if (l > 200) white++; else if (l < 90) dark++; }
-        for (double y = 679; y <= 690; y += 2) for (double x = 906; x <= 916; x += 2) { sides += 2; if (View.Lum(v.At(X(v, x), Y(v, y))) < 110) side++; if (View.Lum(v.At(X(v, 1920 - x), Y(v, y))) < 110) side++; }
-        return white > n * 0.35 && dark > n * 0.1 && side > sides * 0.75;
+        for (double y = y0 - 7; y <= y0 + 7; y += 1.75) for (double x = 930; x <= 992; x += 2) { int p = v.At(X(v, x), Y(v, y)); if (p == -1) return 0; int l = View.Lum(p); n++; if (l > (v.K < 0.8 ? 175 : 200)) white++; else if (l < (v.K < 0.8 ? 140 : 90)) dark++; } // tiny letters blur into their label
+        if (white <= n * 0.35 || dark <= n * 0.1) return 0;
+        for (double y = y0 - 3; y <= y0 + 8; y += 2) for (double x = 906; x <= 916; x += 2) { sides += 2; if (View.Lum(v.At(X(v, x), Y(v, y))) < 110) side++; if (View.Lum(v.At(X(v, 1920 - x), Y(v, y))) < 110) side++; }
+        for (double y = 15; y <= 19; y += 2) for (double x = 945; x <= 975; x += 3) { sides += 2; if (View.Lum(v.At(X(v, x), Y(v, y0 - y))) < 110) side++; if (View.Lum(v.At(X(v, x), Y(v, y0 + y))) < 110) side++; }
+        return side > sides * 0.75 ? white / (double)n : 0;
     }
-
+    bool Badge(View v)
+    {
+        double mid = High, best = 0, at = 0, sum = 0; if (since >= 0 && Badge(v, Sign) > 0) return true;
+        for (double y = mid - Reach; y <= mid + Reach; y += 1.5) { double b = Badge(v, y); if (b <= 0) continue; double q = b * b * b * b; best += q; sum += q * y; }
+        if (best <= 0) return false; at = sum / best; Sign = at; return true;
+    }
     public override void See(View v, double t, double land)
     {
         Tap = false;
@@ -686,7 +703,7 @@ class Judgement : MiniGame
         lastBadge = t; if (since < 0) since = t; Doing = "timing the knife";
         if (t - since < 0.08) return; // still sliding in
         int w = (int)((Right - Left) / 2); double[] now = new double[w];
-        for (int i = 0; i < w; i++) { double s = 0; int n = 0; for (double y = Top; y <= Low1; y += 4) { s += View.Lum(v.At(X(v, Left + 2 * i), Y(v, y))); n++; } now[i] = s / n; }
+        for (int i = 0; i < w; i++) { double s = 0; int n = 0; for (double y = Sign + Top; y <= Sign + Low1; y += 4) { s += View.Lum(v.At(X(v, Left + 2 * i), Y(v, y))); n++; } now[i] = s / n; }
         if (most == null) most = (double[])now.Clone();
         double best = 0; int at = -1;
         for (int i = 2; i < w - 2; i++) { double s = 0; for (int j = -2; j <= 2; j++) s += most[i + j] - now[i + j]; if (s > best) { best = s; at = i; } }

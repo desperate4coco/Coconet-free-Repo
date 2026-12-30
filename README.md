@@ -40,6 +40,6 @@ It uses the compiler that comes with Windows, so there is nothing else to instal
 ## Good to know
 
 - Macros can be against a game's rules, and rules can change. Check the current rules first. You use Coconet at your own risk.
-- Coconet Plus is a separate paid version. It adds reports to Discord, and that code is not included here.
+- Coconet Plus is a separate paid version. It adds auto totem, auto aquarium, hunt alerts and reports to Discord, and that code is not included here.
 - The code is here to read and check. Please don't sell it or pass off changed copies as Coconet.
 - Coconet is not made by, connected to or approved by Roblox or the makers of Fisch.

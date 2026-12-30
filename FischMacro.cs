@@ -18,7 +18,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Coconet")]
-[assembly: AssemblyVersion("1.18.0.0")]
+[assembly: AssemblyVersion("2.0.3.0")]
 
 static class Native
 {
@@ -36,6 +36,14 @@ static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern short VkKeyScan(char c);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk); // asks about the four hotkeys, and whether Ctrl, Alt or the Windows key is held with them; no other key is ever looked at
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr how); // so that a second screen with another scaling is seen pixel by pixel too
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int what); // whether the left and right mouse buttons are swapped in Windows
+
+    public static IntPtr Exact() { try { return SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (EntryPointNotFoundException) { return IntPtr.Zero; } } // older Windows cannot do this
+    public static void Usual(IntPtr was) { if (was != IntPtr.Zero) SetThreadDpiAwarenessContext(was); }
+    public static bool ForceSwapped; // testing only
+    // Windows swaps the buttons for people who set it up that way, clicks made by programs included. The game wants the main button either way.
+    public static uint Button(uint flag) { if (GetSystemMetrics(23) == 0 && !ForceSwapped) return flag; switch (flag) { case 2: return 8; case 4: return 16; case 8: return 2; case 16: return 4; } return flag; }
     [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint ms);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int what, ref int value, int size); // colors this app's own title bar
 
@@ -53,8 +61,9 @@ class Config
     public double ReelL = 0.2974, ReelT = 0.8355, ReelR = 0.7026, ReelB = 0.8712;
     public double ShakeL = 0.08, ShakeT = 0.08, ShakeR = 0.92, ShakeB = 0.90;
     public int FastExtraMs = 0, ShakePauseMs = 20, InputDelayMs = 52;
-    public int BiteTimeoutSec = 40, RecastMs = 0, AutoStopMin = 60, RodSlot = 1, EquipSec = 5, ReportMin = 30;
-    public string CastMode = "Regular", ShakeMode = "Click", NavKey = "\\", ActionKey = "Shift", Updates = "On", Recharge = "Off", Webhook = "", StartKey = "P", StopKey = "L", CalibrateKey = "F7", QuitKey = "F8", Calibration = "Automatic"; // Automatic: the game's own layout. Manual: the boxes drawn by hand
+    public int BiteTimeoutSec = 40, RecastMs = 0, AutoStopMin = 60, RodSlot = 1, EquipSec = 5, ReportMin = 30, WinX = 0, WinY = 0, WinW = 0, WinH = 0;
+    public string CastMode = "Regular", ShakeMode = "Click", NavKey = "\\", ActionKey = "Shift", Updates = "On", Recharge = "Off", Webhook = "", StartKey = "P", RestartKey = "L", CalibrateKey = "F7", QuitKey = "F8", Calibration = "Automatic", Shrink = "On", Passive = "Off", Delay = "Automatic"; public int Lag = 0; // Lag: the delay measured on this PC, in ms // Automatic: the game's own layout. Manual: the boxes drawn by hand
+
 
     static string FilePath { get { return Path.Combine(Application.StartupPath, "settings.ini"); } }
 
@@ -85,7 +94,12 @@ class Config
 
     static readonly Config Usual = new Config();
     public bool ByHand { get { return Calibration == "Manual"; } }
-    public Rectangle Reel(Rectangle g) { Config c = ByHand ? this : Usual; return Sub(g, c.ReelL, c.ReelT, c.ReelR, c.ReelB); }
+    public Rectangle Reel(Rectangle g)
+    {
+        if (ByHand) return Sub(g, ReelL, ReelT, ReelR, ReelB);
+        // Measured in the game at eight window shapes from 1100x900 to 1900x800: the panel's size goes with the width, its place with the height, less a fixed bit.
+        Rectangle r = Sub(g, Usual.ReelL, Usual.ReelT, Usual.ReelR, Usual.ReelB); r.Y = g.Y + (int)Math.Round(0.8825 * g.Height - 0.01483 * g.Width - 19); r.Height = Math.Max(4, (int)Math.Round(0.01876 * g.Width)); return r;
+    }
     public Rectangle Shake(Rectangle g) { Config c = ByHand ? this : Usual; return Sub(g, c.ShakeL, c.ShakeT, c.ShakeR, c.ShakeB); }
     static Rectangle Sub(Rectangle g, double l, double t, double r, double b)
     {
@@ -97,7 +111,7 @@ class Config
 // The keys that work the app. Windows' own hotkeys would take a letter away from every other program, so these are only looked at.
 static class Hotkey
 {
-    public static readonly string[] Fields = { "StartKey", "StopKey", "CalibrateKey", "QuitKey" };
+    public static readonly string[] Fields = { "StartKey", "RestartKey", "CalibrateKey", "QuitKey" }; // the first one starts and stops
     static FieldInfo Field(int i) { return typeof(Config).GetField(Fields[i]); }
 
     public static Keys Of(Config c, int i)
@@ -112,13 +126,15 @@ static class Hotkey
     public static bool Letter(Keys k) { return k >= Keys.A && k <= Keys.Z; }
     static bool Fits(Keys k) { return Letter(k) && "WASDFJKEQR".IndexOf((char)k) < 0 || k >= Keys.F1 && k <= Keys.F12 || k == Keys.Insert || k == Keys.Delete || k == Keys.Home || k == Keys.End || k == Keys.PageUp || k == Keys.PageDown || k >= Keys.NumPad0 && k <= Keys.NumPad9; }
 
-    // Empty when the key can be used, or else what is wrong with it. Start and stop may share one key, which then does both in turn.
+    // Empty when the key can be used, or else what is wrong with it.
     public static string Wrong(Config c, int i, Keys k)
     {
         if (!Fits(k) || c.NavKey.Length == 1 && char.ToUpperInvariant(c.NavKey[0]) == (char)k && Letter(k)) return "Can't use that";
-        for (int o = 0; o < 4; o++) if (o != i && !(i < 2 && o < 2) && Of(c, o) == k) return "Already used";
+        for (int o = 0; o < 4; o++) if (o != i && Of(c, o) == k) return "Already used";
         return "";
     }
+    // Up to 2.0 the second key stopped the macro. Someone who changed the keys back then may already use L for something else.
+    public static void Tidy(Config c) { foreach (Keys k in new Keys[] { Of(c, 1), Keys.L, Keys.O, Keys.Insert, Keys.Home }) if (Wrong(c, 1, k) == "") { Set(c, 1, k); return; } }
     public static void Set(Config c, int i, Keys k) { Field(i).SetValue(c, k.ToString()); }
     public static bool Down(Keys k) { return Native.GetAsyncKeyState((int)k) != 0; } // held now, or tapped since the last look
     public static bool WithOthers { get { return Native.GetAsyncKeyState(0x11) < 0 || Native.GetAsyncKeyState(0x12) < 0 || Native.GetAsyncKeyState(0x5B) < 0 || Native.GetAsyncKeyState(0x5C) < 0; } }
@@ -140,7 +156,7 @@ class Frame
     public static Bitmap Shot(Rectangle r)
     {
         Bitmap b = new Bitmap(r.Width, r.Height, PixelFormat.Format32bppRgb);
-        using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.X, r.Y, 0, 0, r.Size);
+        IntPtr was = Native.Exact(); try { using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(r.X, r.Y, 0, 0, r.Size); } finally { Native.Usual(was); }
         return b;
     }
 
@@ -891,7 +907,7 @@ class ReelBrain
     readonly List<double[]> sent = new List<double[]>(); // time, +1 hold or -1 release
     readonly Queue<double[]> guesses = new Queue<double[]>(); // time, then where each slowing rate said the fish would be
     readonly double[] bars = new double[Accels.Length], speeds = new double[Accels.Length], barMiss = new double[Accels.Length], slowMiss = new double[Slows.Length];
-    double lastT = -1, fish, vFish, prevFish, half = 0.15, startMid; bool moving;
+    double lastT = -1, fish, vFish, prevFish, half = 0.15, startMid, freshT, wasL, wasR; bool moving; public static bool SeeRepeats = true; // testing only
 
     // What was learned, so the next reel with the same rod starts out knowing it.
     public ReelBrain(ReelBrain before)
@@ -947,6 +963,8 @@ class ReelBrain
     {
         double delay = delayMs / 1000.0, mid = s.BarMid;
         if (s.Bar) half = (s.BarR - s.BarL) / 2;
+        // A slow PC draws the game less often than this looks at it. The same picture again says nothing new: it does not mean that things stopped.
+        bool same = SeeRepeats && lastT >= 0 && moving && s.Bar && s.Fish && s.BarL == wasL && s.BarR == wasR && s.FishX == prevFish && seenAt - freshT < 0.12;
         if (lastT < 0)
         {
             if (!s.Bar) return false;
@@ -955,27 +973,28 @@ class ReelBrain
         }
         else
         {
-            double dt = Math.Max(0.004, seenAt - lastT);
+            double dt = Math.Max(0.004, seenAt - lastT), since = Math.Max(0.004, seenAt - freshT);
             if (s.Bar && Math.Abs(mid - startMid) > 0.006) moving = true;
             for (int i = 0; i < bars.Length; i++)
             {
                 if (!moving) { bars[i] = startMid; speeds[i] = 0; continue; } // the bar is frozen as a reel opens
-                Move(lastT, seenAt, delay, Accels[i], ref bars[i], ref speeds[i]);
+                Move(lastT, seenAt, delay, Accels[i], ref bars[i], ref speeds[i]); if (same) continue;
                 double miss = s.Bar ? mid - bars[i] : 0;
                 bool wall = bars[i] - half < 0.01 || bars[i] + half > 0.99 || s.Bar && (mid - half < 0.01 || mid + half > 0.99);
                 if (s.Bar && !wall) barMiss[i] = barMiss[i] * 0.995 + Math.Min(miss * miss, 1e-4);
-                bars[i] += 0.6 * miss; speeds[i] += 0.18 * miss / dt;
+                bars[i] += 0.6 * miss; speeds[i] += 0.18 * miss / since;
                 if (bars[i] - half < 0.008 && speeds[i] < 0 || bars[i] + half > 0.992 && speeds[i] > 0) speeds[i] = 0;
             }
 
-            if (s.Fish)
+            if (same) { fish = Drift(fish, vFish, Slow, dt); vFish *= Math.Exp(-Slow * dt); }
+            else if (s.Fish)
             {
                 double slowNow = Slow, next = Drift(fish, vFish, slowNow, dt), miss = s.FishX - next;
                 vFish *= Math.Exp(-slowNow * dt);
                 fish = next + 0.7 * miss;
                 // A fish that darts changes speed at once, so trust the newest movement straight away.
-                if (Math.Abs(miss) > 0.0025) vFish += 0.7 * ((s.FishX - prevFish) / dt - vFish);
-                else vFish += 0.2 * miss / dt;
+                if (Math.Abs(miss) > 0.0025) vFish += 0.7 * ((s.FishX - prevFish) / since - vFish);
+                else vFish += 0.2 * miss / since;
                 prevFish = s.FishX;
 
                 while (guesses.Count > 0 && seenAt - guesses.Peek()[0] > 0.2)
@@ -991,7 +1010,7 @@ class ReelBrain
                 }
             }
         }
-        lastT = seenAt;
+        lastT = seenAt; if (!same) { freshT = seenAt; wasL = s.BarL; wasR = s.BarR; }
 
         int m = Least(barMiss); double accel = Accels[m], slow = Slow, land = now + delay, x = bars[m], v = speeds[m];
         if (moving) Move(seenAt, land, delay, accel, ref x, ref v, true);
@@ -1210,7 +1229,49 @@ class ReelBrain
     }
 }
 
-class Worker
+// Measures how long a click takes to show on this PC. A fast one needs about 50 ms, a slow laptop can need well over 100, and steering
+// with the wrong number always comes too early or too late. For each possible delay it works out how the bar should have moved after the
+// clicks that were sent, and the one that keeps matching what is seen is the right one.
+class LagMeter
+{
+    static readonly double[] Delays = { 0.028, 0.04, 0.052, 0.064, 0.078, 0.094, 0.112, 0.132, 0.155, 0.18, 0.21 }, Accels = { 0.7, 0.85, 1.0, 1.2, 1.4, 1.65, 2.0, 2.5 };
+    readonly double[,] x = new double[Delays.Length, Accels.Length], v = new double[Delays.Length, Accels.Length], miss = new double[Delays.Length, Accels.Length];
+    readonly List<double[]> sent = new List<double[]>(); double lastT = -1, first, prev; bool moving; int looks, turns, settled; double way;
+    public double Seconds = 0.052; // Up to about 50 ms nothing changes. Beyond that, timed clicks use what was measured; steering does best with a bit more, as the picture is old already.
+    public int Taps { get { return Known ? 52 + Math.Max(0, (int)Math.Round(Seconds * 1000 - 55)) : 52; } }
+    public int Ms { get { return Known ? 52 + Math.Max(0, (int)Math.Round(Seconds * 1300 - 62)) : 52; } }
+    public bool Known; // it has been measured, not just assumed
+
+    public void Fresh() { lastT = -1; moving = false; sent.Clear(); way = 0; } // another reel: what was measured stays
+    public void Sent(double t, bool right) { double w = right ? 1 : -1; if (w != way) { way = w; turns++; } sent.Add(new double[] { t, w }); if (sent.Count > 400) sent.RemoveRange(0, 150); }
+    double Input(double t) { for (int i = sent.Count - 1; i >= 0; i--) if (sent[i][0] <= t) return sent[i][1]; return 0; }
+
+    public void Look(double t, double mid, double half)
+    {
+        if (lastT < 0 || t - lastT > 0.35) { for (int d = 0; d < Delays.Length; d++) for (int a = 0; a < Accels.Length; a++) { x[d, a] = mid; v[d, a] = lastT < 0 ? 0 : (mid - prev) / Math.Max(0.01, t - lastT); } if (lastT < 0) first = mid; lastT = t; prev = mid; return; }
+        double dt = t - lastT; if (dt < 0.002 || mid == prev && dt < 0.12) return; if (Math.Abs(mid - first) > 0.006) moving = true;
+        if (!moving) { lastT = t; prev = mid; return; }
+        bool wall = mid - half < 0.012 || mid + half > 0.988; int steps = Math.Max(1, (int)Math.Ceiling(dt / 0.004)); double h = dt / steps;
+        for (int d = 0; d < Delays.Length; d++)
+        {
+            double[] push = new double[steps]; for (int i = 0; i < steps; i++) push[i] = Input(lastT + (i + 0.5) * h - Delays[d]);
+            for (int a = 0; a < Accels.Length; a++)
+            {
+                double p = x[d, a], u = v[d, a]; for (int i = 0; i < steps; i++) { double c = push[i] * Accels[a]; p += u * h + c * h * h / 2; u += c * h; }
+                double off = mid - p; if (!wall) miss[d, a] = miss[d, a] * 0.997 + Math.Min(off * off, 4e-4);
+                p += 0.6 * off; u += 0.18 * off / Math.Max(dt, 0.012); if (p - half < 0.008 && u < 0 || p + half > 0.992 && u > 0) u = 0; x[d, a] = p; v[d, a] = u;
+            }
+        }
+        lastT = t; prev = mid; if (wall) return; looks++;
+        if (looks < 90 || turns < 12) return;
+        double[] all = new double[Delays.Length]; int best = 0, now = 0; for (int d = 0; d < Delays.Length; d++) { all[d] = double.MaxValue; for (int a = 0; a < Accels.Length; a++) all[d] = Math.Min(all[d], miss[d, a]); if (all[d] < all[best]) best = d; if (Math.Abs(Delays[d] - Seconds) < Math.Abs(Delays[now] - Seconds)) now = d; }
+        if (++settled >= 40) Known = true; if (best != now && all[best] > all[now] * (Known ? 0.85 : 0.97)) return; // once it is known, only a clear difference counts
+        double to = Delays[best];
+        if (best > 0 && best < Delays.Length - 1) { double l = all[best - 1] - all[best], r = all[best + 1] - all[best]; if (l + r > 0) to += l > r ? (Delays[best + 1] - to) * 0.5 * (l - r) / Math.Max(l, 1e-12) : (Delays[best - 1] - to) * 0.5 * (r - l) / Math.Max(r, 1e-12); }
+        Seconds += (to - Seconds) * (Known ? 0.05 : 0.3);
+    }
+}
+partial class Worker
 {
     public Config Cfg;
     public volatile string Status = "Stopped";
@@ -1230,8 +1291,8 @@ class Worker
     public void Start(bool watchOnly)
     {
         if (Running || (thread != null && thread.IsAlive)) return;
-        WatchOnly = watchOnly; Running = true; meterWorks = thin = refillOff = false; refillFails = 0; powerAt = -99; Power = -1; PowerSaid = "-";
-        thread = new Thread(Run); thread.IsBackground = true; thread.Start();
+        WatchOnly = watchOnly; Running = true; if (!Meter.Known && Cfg.Lag >= 25 && Cfg.Lag <= 220) { Meter.Seconds = Cfg.Lag / 1000.0; Meter.Known = true; } meterWorks = thin = refillOff = false; refillFails = 0; powerAt = -99; Power = -1; PowerSaid = "-";
+        thread = new Thread(Run); thread.IsBackground = true; thread.Priority = ThreadPriority.AboveNormal; /* it hardly uses the processor, but must not be kept waiting on a busy one */ thread.Start();
     }
 
     public void Stop()
@@ -1242,6 +1303,9 @@ class Worker
     }
 
     double Now { get { return clock.Elapsed.TotalSeconds; } }
+    public readonly LagMeter Meter = new LagMeter(); // how long a click takes to show here
+    int Steer { get { return Cfg.Delay == "Manual" ? Cfg.InputDelayMs : Meter.Ms; } }
+    int Taps { get { return Cfg.Delay == "Manual" ? Cfg.InputDelayMs : Meter.Taps; } }
 
     public static bool GameRect(IntPtr h, out Rectangle r)
     {
@@ -1257,7 +1321,7 @@ class Worker
         StringBuilder s = new StringBuilder(64);
         Native.GetWindowText(h, s, 64);
         r = Rectangle.Empty;
-        return s.ToString() == "Roblox" && GameRect(h, out r);
+        if (s.ToString() != "Roblox") return false; IntPtr was = Native.Exact(); try { return GameRect(h, out r); } finally { Native.Usual(was); }
     }
 
     void Mouse(bool press)
@@ -1265,12 +1329,12 @@ class Worker
         Rectangle r;
         if (press == down || (press && !Focused(out r))) return;
         down = press;
-        Native.mouse_event(press ? 2u : 4u, 0, 0, 0, UIntPtr.Zero);
+        Native.mouse_event(Native.Button(press ? 2u : 4u), 0, 0, 0, UIntPtr.Zero);
     }
 
     static void MoveTo(int x, int y)
     {
-        Native.SetCursorPos(x, y);
+        IntPtr was = Native.Exact(); Native.SetCursorPos(x, y); Native.Usual(was);
         Native.mouse_event(1, 1, 0, 0, UIntPtr.Zero); // a real 1px move, so the game notices the cursor
     }
 
@@ -1305,7 +1369,7 @@ class Worker
     {
         Rectangle r; if (!Focused(out r)) return;
         if (Cfg.ActionKey != "Right click") { Key(ActionCode(Cfg.ActionKey)); return; }
-        Native.mouse_event(8, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(15); Native.mouse_event(16, 0, 0, 0, UIntPtr.Zero);
+        Native.mouse_event(Native.Button(8), 0, 0, 0, UIntPtr.Zero); Thread.Sleep(15); Native.mouse_event(Native.Button(16), 0, 0, 0, UIntPtr.Zero);
     }
 
     // The power meter only shows with a rod in hand. When presses bring up none for a while, the rod is not out: press its hotbar key.
@@ -1407,11 +1471,11 @@ class Worker
     }
 
     // The inventory's words, placed on the screen. tall: also the messages above it.
-    static List<KeyValuePair<string, RectangleF>> Bag(Rectangle game, bool messages)
+    static List<KeyValuePair<string, RectangleF>> Bag(Rectangle game, bool messages, int larger = 0)
     {
         double k = RodName.SlotSize / 69.3; Rectangle a = Rectangle.Intersect(game, new Rectangle(game.X + game.Width / 2 - (int)(360 * k), game.Bottom - (int)((messages ? 560 : 400) * k), (int)(720 * k), (int)((messages ? 190 : 400) * k)));
         List<KeyValuePair<string, RectangleF>> all = new List<KeyValuePair<string, RectangleF>>();
-        using (Bitmap b = Frame.Shot(a)) foreach (KeyValuePair<string, RectangleF> w in RodName.Read(b, k < 0.95 ? 3 : 2)) all.Add(new KeyValuePair<string, RectangleF>(w.Key, new RectangleF(w.Value.X + a.X, w.Value.Y + a.Y, w.Value.Width, w.Value.Height)));
+        using (Bitmap b = Frame.Shot(a)) foreach (KeyValuePair<string, RectangleF> w in RodName.Read(b, (k < 0.95 ? 3 : 2) + larger)) all.Add(new KeyValuePair<string, RectangleF>(w.Key, new RectangleF(w.Value.X + a.X, w.Value.Y + a.Y, w.Value.Width, w.Value.Height)));
         return all;
     }
     static bool Same(string a, string b) { if (b == "Enchant") return a.IndexOf("nchant", StringComparison.OrdinalIgnoreCase) >= 0; /* its first letter is often misread */ return string.Equals(a.Trim('.', ',', '?', '(', ')', ':'), b, StringComparison.OrdinalIgnoreCase); }
@@ -1427,6 +1491,7 @@ class Worker
         }
         return false;
     }
+    bool Aside(int x, int y) { MoveTo(x + 3, y + 2); if (!Wait(70)) return false; MoveTo(x, y); return Wait(160); } // the game notices the cursor leaving only at a second move
     bool Press(Point p) // the game only takes a click where the cursor has been for a moment
     {
         MoveTo(p.X + 3, p.Y + 2); if (!Wait(120)) return false; MoveTo(p.X, p.Y); if (!Wait(180)) return false;
@@ -1480,10 +1545,11 @@ class Worker
         enchant = Point.Empty;
         for (int i = 0; i < 3; i++)
         {
+            if (!Aside(game.X + game.Width / 2, game.Y + game.Height / 3)) return false; // the label of the item under the cursor can cover the count
             for (int look = 0; look < 3; look++)
             {
-                List<KeyValuePair<string, RectangleF>> w = Bag(game, false); Point p; if (IsOpen(w, game, out enchant)) { if (open) return true; break; }
-                if (!open && !Find(w, "Sell", "All", out p) && !Find(w, "Appraise", "Fish", out p)) return true; if (!Wait(200)) return false;
+                List<KeyValuePair<string, RectangleF>> w = Bag(game, false, look % 2); Point p; if (IsOpen(w, game, out enchant)) { if (open) return true; break; }
+                if (!open && (Find(w, "Sell", "All", out p) || Find(w, "Appraise", "Fish", out p))) break; if (!open && (look > 1 || Find(w, "To", "Open", out p))) return true; /* the game says how to open it; else three looks, as one can miss the writing */ if (!Wait(200)) return false;
             }
             Say("G, to " + (open ? "open" : "close")); Key(0x47); if (!Wait(900)) return false;
         }
@@ -1510,7 +1576,7 @@ class Worker
             why = "could not use the inventory's search"; if (i == 2) goto done;
             if (!Press(new Point(game.X + game.Width / 2 + (int)(105 * k), line)) || !Paste(RelicSearch)) goto done; Key(0x0D); if (!Wait(700)) goto done; bag = Bag(game, false);
         }
-        MoveTo(game.X + game.Width / 2 - (int)(250 * k), line); if (!Wait(400)) goto done; bag = Bag(game, false); // the cursor's own label would cover the relics
+        if (!Aside(game.X + game.Width / 2 - (int)(250 * k), line) || !Wait(250)) goto done; bag = Bag(game, false); // the cursor's own label would cover the relics
         while (used < want)
         {
             if (ReadPower(game) >= 0 || used == 0) // the rod is still in hand: take a relic
@@ -1585,11 +1651,12 @@ class Worker
         string state = "cast"; double nearlyAt = 0, fishAt = 0, since = 0, lastShake = 0, fillAt = 0, began = Now, openAt = 0, hintAt = 0, tick = Now;
         int shakes = 0, failedCasts = 0, extraHold = 0, tries = 0, equips = 0; double stuckAt = Now; bool sure = false; bool navOn = false; Point lastClick = Point.Empty;
         RodEye eye = null, scout = new RodEye(); ReelBrain brain = null; bool plain = true, lostSight = false, filled = false; // plain: the usual panel with its text
-        double lastFishX = 0.5, rodAt = -99, unread = -1, redAt = -9, fullAt = -99; int redSeen = 0; System.Threading.Tasks.Task<int> reading = null; string kindNow = null, openerFor = ""; MiniGame opener = null;
+        double lastFishX = 0.5, rodAt = -99, unread = -1, redAt = -9, fullAt = -99; int redSeen = 0; System.Threading.Tasks.Task<int> reading = null; double readAt = -99, artAt = -1, firstFish = -1, firstFill = -1; bool stirred = false; string kindNow = null, openerFor = ""; MiniGame opener = null;
         while (Running)
         {
             Rectangle game;
-            if (!WatchOnly && Cfg.AutoStopMin > 0 && Now - began > Cfg.AutoStopMin * 60)
+            bool passive = Cfg.Passive == "On" && !WatchOnly; // the player casts and shakes, only the reeling is done here
+            if (!WatchOnly && !passive && Cfg.AutoStopMin > 0 && Now - began > Cfg.AutoStopMin * 60)
             { Status = "Stopped: reached the auto-stop time"; return; }
             if (!Focused(out game))
             {
@@ -1597,9 +1664,10 @@ class Worker
                 Status = "Paused: click into Roblox to continue";
                 Thread.Sleep(150); continue;
             }
-            BusySeconds += Now - tick; tick = Now; reeling = eye != null;
+            if (!passive || eye != null) BusySeconds += Now - tick; tick = Now; reeling = eye != null;
+            if (passive && state == "cast") { state = "shake"; since = Now; tries = retries = failedCasts = 0; Mouse(false); }
 
-            double seenAt = Now;
+            double seenAt = Now; 
             if (game.Size != nudgeFor) { nudgeFor = game.Size; nudge = goodNudge = Point.Empty; badAt = -99; }
             Rectangle track = Cfg.Reel(game); if (!Cfg.ByHand) track.Offset(nudge); Rectangle region = RodEye.Region(track), wide = region; Frame f; View view = null;
             if (eye != null && Game != null && !Game.Area(track).IsEmpty) wide = Rectangle.Intersect(game, Rectangle.Union(region, Game.Area(track)));
@@ -1633,10 +1701,15 @@ class Worker
             {
                 if (special != openerFor) { openerFor = special; opener = MiniGame.For(special); }
                 hint = opener != null && opener.Opens(f) || scout.Opening(f); plain = !hint; if (hint) openerFor = "";
+                // With no cast to go by, scenery could pass for such a panel. A real one sits still for about a second first.
+                if (!hint) artAt = -1; else if (passive) { if (artAt < 0) artAt = Now; hint = Now - artAt > 0.2; }
             }
             else if (eye != null && !text && Game != null && Game.Own) { double a, b, c; hint = Game.Blushes ? Game.Bar(f, out a, out b) | Game.Fish(f, out c) : Game.Bar(f, out a, out b) && Game.Fish(f, out c); if (hint && (!Game.There(view) || Frozen(Last))) hint = false; } // the text may bob along with the panel, or be missing
             else if (eye != null && !plain) hint = !lostSight && (!filled || Now - fillAt < (Fill > 0.95 ? 0.35 : Fill > 0.85 && Now - fullAt < 4 ? 0.6 : 3)); // a caption may cover a bar that was full a moment ago
             if (text && eye != null && !filled && Last.Bar && Now - openAt > 1.5 && Frozen(Last)) { hint = false; if (nudge != goodNudge) { badNudge = nudge; badAt = Now; nudge = goodNudge; } } // nothing at all moves: some other writing looked like the text of a reel
+            bool calm = passive && eye != null && !plain && !stirred; // a panel without the usual text, in which nothing has moved yet: it may still be scenery
+            if (calm && text) { eye = null; plain = true; continue; } // that was scenery, and now a real reel is there
+            if (calm && Now - openAt > 4) hint = false;
             if (text) plain = true;
 
             if (!WatchOnly && state == "cast" && !hint && tries >= 3)
@@ -1656,10 +1729,10 @@ class Worker
             if (reading != null && reading.IsCompleted)
             {
                 int r = reading.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? reading.Result : 0; reading = null;
-                if (r < 0) { Mouse(false); Status = BannedText; return; }
+                readAt = Now; if (r < 0) { Mouse(false); Status = BannedText; return; }
                 if (r > 0) { rodAt = Now; unread = -1; }
             }
-            if (!WatchOnly && eye == null && rodAt < 0 && !hint)
+            if (!WatchOnly && !passive && eye == null && rodAt < 0 && !hint)
             {
                 Mouse(false); if (unread < 0) unread = Now; Status = "Reading the rod's name";
                 int r = CheckRod(game);
@@ -1690,6 +1763,20 @@ class Worker
             }
 
             if (!hint) noReelAt = Now;
+            if (passive && eye == null)
+            {
+                bool known = rodAt > 0 && Now - rodAt < 30;
+                if (!hint)
+                {
+                    // The rod may be swapped at any time, so its name is read over and over, beside the wait.
+                    if (!known) slotsSeen = 0;
+                    if (reading == null && Now - readAt > 1.5) { Rectangle g = game; reading = System.Threading.Tasks.Task.Factory.StartNew(() => CheckRod(g)); }
+                    Status = known ? "Passive: cast whenever you like" : "Passive: reading your rod";
+                    if (known && (special == Twins && PlayTwins(game, 0) || special == "Tranquility Rod" && PlayLanes(game))) { if (special != Twins) Reels++; continue; }
+                    Thread.Sleep(5); continue;
+                }
+                if (!known) { Status = "Passive: this reel is yours, the rod could not be read"; Thread.Sleep(30); continue; } // it may be one this app must never fish with
+            }
             if (eye == null) // no reel open yet
             {
                 if (hint)
@@ -1697,7 +1784,7 @@ class Worker
                     fresh = state == "shake" && Now - noReelAt < 0.2;
                     if (special != kindNow) { brain = null; kindNow = special; } // another rod moves differently
                     Game = MiniGame.For(special); redAt = -9; fullAt = -99; redSeen = 0;
-                    state = "shake"; tries = retries = equips = 0; eye = new RodEye(); eye.Art = !plain; eye.Patterned = Game != null && Game.Patterned; scout = new RodEye(); lostSight = filled = resumed = resumedOnce = false; fillAt = Now; brain = new ReelBrain(brain); openAt = hintAt = Now; Fill = 0; Last = new Seen();
+                    state = "shake"; tries = retries = equips = 0; eye = new RodEye(); eye.Art = !plain; eye.Patterned = Game != null && Game.Patterned; scout = new RodEye(); lostSight = filled = resumed = resumedOnce = false; fillAt = Now; brain = new ReelBrain(brain); openAt = hintAt = Now; Meter.Fresh(); Fill = 0; Last = new Seen(); artAt = firstFish = firstFill = -1; stirred = false;
                     Status = "Reel open: learning this rod"; continue;
                 }
                 if (WatchOnly) { Status = "Watching: waiting for a reel"; Thread.Sleep(15); continue; }
@@ -1744,34 +1831,37 @@ class Worker
             if (own || eye.Learned > 0)
             {
                 Status = "Reeling"; if (!own) LastWidth = eye.Width;
-                if (!own) s = eye.Track(f, WatchOnly || resumed ? -1 : brain.Expect(seenAt, Cfg.InputDelayMs)); if (s.Bar) resumed = false; if (!own && plain && (fresh || resumedOnce) && s.Fish && s.Bar && eye.FishCost < 8 && eye.FishRest > 20) { goodEye = eye; goodEyeRod = Rod; } double gl, gr; if (Game != null && Game.Bar(f, out gl, out gr)) { s.Bar = true; s.BarL = gl; s.BarR = gr; LastWidth = gr - gl; } if (Game != null && Game.Fish(f, out gl)) { s.Fish = true; s.FishX = gl; } Last = s; lostSight = !s.Fish;
+                if (!own) s = eye.Track(f, WatchOnly || resumed ? -1 : brain.Expect(seenAt, Steer)); if (s.Bar) resumed = false; if (!own && plain && (fresh || resumedOnce) && s.Fish && s.Bar && eye.FishCost < 8 && eye.FishRest > 20) { goodEye = eye; goodEyeRod = Rod; } double gl, gr; if (Game != null && Game.Bar(f, out gl, out gr)) { s.Bar = true; s.BarL = gl; s.BarR = gr; LastWidth = gr - gl; } if (Game != null && Game.Fish(f, out gl)) { s.Fish = true; s.FishX = gl; } Last = s; lostSight = !s.Fish;
                 double p = Game == null ? double.NaN : Game.Progress(f), gone = Now - fillAt; // one that moves faster than it ever really does is a misreading
                 if (double.IsNaN(p)) p = RodEye.Progress(f, !plain);
                 if (p >= 0 && hint && !(filled && (Fill > 0.85 && p < Fill - 0.25 || p < Fill - 0.1 - 0.6 * gone || p > Fill + 0.15 + 1.5 * gone)) && Moves(p, filled)) {
                     if (!filled && Continued(p, openAt - endAt) && endKind != 0) { Reels--; if (endKind > 0) Caught--; else Lost--; endKind = 0; } // the last reel was only out of sight for a moment
                     Fill = p; fillAt = Now; filled = true; if (p > 0.95) fullAt = Now; goodNudge = nudge;
                 }
-                if (s.Fish) { fishAt = Now; lastFishX = s.FishX; }
-                if (!WatchOnly && hint && (Now - fishAt < 0.6 || own && Game.Blushes)) // with notes to catch, never let go of the controls just because the fish is covered
+                if (s.Fish) { fishAt = Now; lastFishX = s.FishX; if (firstFish < 0) firstFish = s.FishX; else if (Math.Abs(s.FishX - firstFish) > 0.01) stirred = true; }
+                if (filled) { if (firstFill < 0) firstFill = Fill; else if (Math.Abs(Fill - firstFill) > 0.01) stirred = true; }
+                if (!WatchOnly && !(calm && !stirred) && hint && (Now - fishAt < 0.6 || own && Game.Blushes)) // with notes to catch, never let go of the controls just because the fish is covered
                 {
                     if (!s.Fish) { s.Fish = true; s.FishX = lastFishX; } // covered for a moment: it is most likely still there
                     if (Game != null)
                     {
-                        if (view != null) Game.See(view, seenAt, Now + Cfg.InputDelayMs / 1000.0);
+                        if (view != null) Game.See(view, seenAt, Now + (Game.Wish.Notes || Game.Wish.Targets.Count > 0 ? Steer : Taps) / 1000.0);
                         if (PeekGame != null) PeekGame(seenAt, Game.Tap ? "tap" : "see");
                         if (Game.Tap) { Action(); Game.Tap = false; }
                         GameHits = Game.Hits;
                     }
                     if (Fill > StallAt && age < 25) s.FishX = s.FishX > 0.5 ? s.FishX - LastWidth * 0.62 : s.FishX + LastWidth * 0.62;
-                    bool hold = brain.Hold(s, seenAt, Now, Cfg.InputDelayMs, Game == null ? null : Game.Wish, Game != null && Game.Flips(Fill));
+                    bool hold = brain.Hold(s, seenAt, Now, Game != null && Game.Wish.Beats != null ? Taps : Steer, Game == null ? null : Game.Wish, Game != null && Game.Flips(Fill));
                     // Letting go just as the fish lands would send out a weak cast, so for perfect casts keep a pressed button down at the very end.
-                    if (Fill < 0.93) nearlyAt = Now;
-                    if (Cfg.CastMode == "Perfect" && !(own && Game.Blushes) && down && Fill >= 0.93 && Now - nearlyAt < 0.5) hold = true;
-                    Mouse(hold); if (Peek != null) Peek(new double[] { seenAt, Now, s.Bar ? s.BarL : -1, s.Bar ? s.BarR : -1, s.FishX, down ? 1 : 0, Fill, brain.Accel }, view, Game == null ? null : Game.Wish);
+                    if (Fill < (passive ? 0.985 : 0.93)) nearlyAt = Now;
+                    if (passive && !(own && Game.Blushes) && Fill >= 0.985 && Now - nearlyAt < 0.35) hold = false; // a button still down as the fish lands would cast again
+                    if (!passive && Cfg.CastMode == "Perfect" && !(own && Game.Blushes) && down && Fill >= 0.93 && Now - nearlyAt < 0.5) hold = true;
+                    Mouse(hold); bool plainBar = Game == null || !Game.Blushes; if (plainBar) { if (s.Bar) Meter.Look(seenAt, s.BarMid, (s.BarR - s.BarL) / 2); Meter.Sent(Now, down != (Game != null && Game.Flips(Fill))); }
+                    if (Peek != null) Peek(new double[] { seenAt, Now, s.Bar ? s.BarL : -1, s.Bar ? s.BarR : -1, s.FishX, down ? 1 : 0, Fill, brain.Accel }, view, Game == null ? null : Game.Wish);
                     if (!hold && brain.PressAt > 0 && brain.PressAt - Now < 0.048) // the next beat comes before another look would be done: wait for its exact moment
                     {
                         double left; while ((left = brain.PressAt - Now) > 0.0003) if (left > 0.002) Thread.Sleep(1);
-                        Mouse(true); if (PeekGame != null) PeekGame(Now, "beat"); if (down) { brain.Pressed(Now, Game != null && Game.Flips(Fill)); if (Game != null) GameHits = ++Game.Hits; }
+                        Mouse(true); if (PeekGame != null) PeekGame(Now, "beat"); if (down) { brain.Pressed(Now, Game != null && Game.Flips(Fill)); Meter.Sent(Now, !(Game != null && Game.Flips(Fill))); if (Game != null) GameHits = ++Game.Hits; }
                     }
                     if (Trace != null) Trace.Add(new double[] { seenAt, s.FishX, s.Bar ? s.BarL : -1, s.Bar ? s.BarR : -1, down ? 1 : 0, Now, Fill, eye.FishCost, eye.BarScore });
                 }
@@ -1779,22 +1869,23 @@ class Worker
             else
             {
                 Status = "Cannot make out this rod's reel"; // started in the middle of one, most likely: get it over with, the next one goes well
-                if (!WatchOnly) Mouse((int)((Now - openAt) / 4) % 2 == 0);
+                if (!WatchOnly && !calm) Mouse((int)((Now - openAt) / 4) % 2 == 0);
             }
 
             if (hint && !(own && Game.Blushes) && Red(f, Fill)) { if (age < 1.2) redSeen++; redAt = Now; }
             double shaky = Game == null ? 0 : Game.Shaky;
             if (Now - hintAt > 0.6 + shaky || Now - hintAt > (plain ? 0.08 : 0.35) + shaky && !s.Fish)
             {
-                if (WatchOnly || Cfg.RecastMs > 0 || thin) Mouse(false); // otherwise a held button goes straight on into the next cast
-                Reels++; failedCasts = 0; eye = null; Last = new Seen();
+                if (calm && !stirred) { Mouse(false); eye = null; Last = new Seen(); scout = new RodEye(); continue; } // no reel after all
+                if (WatchOnly || passive || Cfg.RecastMs > 0 || thin) Mouse(false); // otherwise a held button goes straight on into the next cast
+                Reels++; failedCasts = 0; eye = null; Last = new Seen(); if (Meter.Known) Cfg.Lag = (int)Math.Round(Meter.Seconds * 1000);
                 endAt = Now; endKind = 0; int caught = Caught, lost = Lost;
                 if (!filled) Status = "Reel over"; // could not tell how it went, so not counted
                 else if (Now - redAt < 0.9 + shaky && redSeen < 4 && Fill < 0.88) { Lost++; Status = "The line snapped"; }
                 else if (Fill > 0.3) { Caught++; Status = "Caught one"; } // a lost fish always empties the bar first
                 else { Lost++; Status = "It got away"; }
                 endKind = Caught > caught ? 1 : Lost > lost ? -1 : 0;
-                if (!WatchOnly) { Wait(Cfg.RecastMs); state = "cast"; }
+                if (!WatchOnly && !passive) { Wait(Cfg.RecastMs); state = "cast"; }
             }
             Thread.Sleep(1);
         }
@@ -1838,7 +1929,7 @@ class Worker
     void RightMouse(bool press)
     {
         Rectangle r; if (press == rightDown || press && !Focused(out r)) return;
-        rightDown = press; Native.mouse_event(press ? 8u : 16u, 0, 0, 0, UIntPtr.Zero);
+        rightDown = press; Native.mouse_event(Native.Button(press ? 8u : 16u), 0, 0, 0, UIntPtr.Zero);
     }
 
     static Rectangle TwinTrack(Rectangle game, Rectangle track, int side) { return new Rectangle(track.X + (side == 0 ? -1 : 1) * (int)Math.Round(0.2232 * game.Width), track.Y, track.Width, track.Height); }
@@ -1883,7 +1974,7 @@ class Worker
                 });
                 foreach (Twin t in twins)
                 {
-                    bool hold = false; if (t.Open && !t.Done && t.Last.Fish) hold = t.Brain.Hold(t.Last, seenAt, Now, Cfg.InputDelayMs);
+                    bool hold = false; if (t.Open && !t.Done && t.Last.Fish) hold = t.Brain.Hold(t.Last, seenAt, Now, Steer);
                     if (WatchOnly) hold = false; if (t.Side == 0) Mouse(hold); else RightMouse(hold);
                     if (PeekTwin != null && t.Open && !t.Done) PeekTwin(new double[] { t.Side, seenAt, Now, t.Last.Bar ? t.Last.BarL : -1, t.Last.Bar ? t.Last.BarR : -1, t.Last.FishX, hold ? 1 : 0, t.Fill, t.Brain.Accel, t.Seen ? 1 : 0, Now - t.FillAt });
                     if (t.Open && !t.Done && Now - t.OpenAt > 0.6 && Closed(t))
@@ -1923,7 +2014,7 @@ class Worker
     void Watch(Twin t, Frame f, double seenAt)
     {
         if (t.Eye.Learned < 10) { t.Eye.Learn(f); t.FishAt = t.FillAt = Now; if (Now - t.OpenAt < 1.2) return; if (t.Eye.Learned == 0) { t.FishAt = -9; return; } }
-        Seen s = t.Eye.Track(f, WatchOnly ? -1 : t.Brain.Expect(seenAt, Cfg.InputDelayMs)); t.Seen = s.Fish; if (s.Fish) { t.FishAt = Now; t.FishX = s.FishX; } else { s.Fish = true; s.FishX = t.FishX; } t.Last = s;
+        Seen s = t.Eye.Track(f, WatchOnly ? -1 : t.Brain.Expect(seenAt, Steer)); t.Seen = s.Fish; if (s.Fish) { t.FishAt = Now; t.FishX = s.FishX; } else { s.Fish = true; s.FishX = t.FishX; } t.Last = s;
         double p = RodEye.Progress(f, false), gone = Now - t.FillAt;
         if (p >= 0 && t.Seen && !(t.Filled && (p < t.Fill - 0.1 - 0.6 * gone || p > t.Fill + 0.15 + 1.5 * gone))) { t.Fill = p; t.FillAt = Now; t.Filled = true; }
     }
@@ -1940,7 +2031,7 @@ class Worker
             {
                 double seenAt = Now; View v = new View(Frame.Grab(area), area.X, area.Y, Cfg.Reel(game));
                 bool open = Lanes.Shown(v, game); if (open) { shown = Now; double p = Lanes.Progress(v, game); if (p > 0) full = p; }
-                List<int> due = lanes.See(v, game, seenAt, Now + Cfg.InputDelayMs / 1000.0); if (PeekLanes != null) PeekLanes(seenAt, lanes.Speed, lanes.NotesNow, due, open);
+                List<int> due = lanes.See(v, game, seenAt, Now + Taps / 1000.0); if (PeekLanes != null) PeekLanes(seenAt, lanes.Speed, lanes.NotesNow, due, open);
                 foreach (int i in due)
                 {
                     if (!open || lanes.Speed < 300 || lanes.Speed > 2500) continue; // the panel is closing: these keys would move the angler
@@ -2036,7 +2127,7 @@ class Worker
                         double n = 0, st = 0, sf = 0, stt = 0, stf = 0;
                         foreach (double[] c in climb) if (c[1] > 0.04) { n++; st += c[0]; sf += c[1]; stt += c[0] * c[0]; stf += c[0] * c[1]; }
                         double rate = (n * stf - st * sf) / (n * stt - st * st), at = (sf - rate * st) / n, full = (1 - at) / rate;
-                        if (rate > 0.25 && rate < 8 && full > t) { slope = rate; from = at; release = start + full - Cfg.InputDelayMs / 1000.0; }
+                        if (rate > 0.25 && rate < 8 && full > t) { slope = rate; from = at; release = start + full - Taps / 1000.0; }
                     }
                 }                else if (!seen && t > noShow) return 2;
                 Thread.Sleep(1);
@@ -2158,207 +2249,13 @@ class Calibrator : Form
 
 }
 
-class MainForm : Form
-{
-    public const string Title = "Coconet Free";
-    Config cfg = Config.Load();
-    readonly Worker worker = new Worker();
-    readonly Buddy buddy = new Buddy(); readonly ReelView reel = new ReelView(); readonly ToolTip tips = new ToolTip();
-    readonly Page[] pages = new Page[5]; readonly NavButton[] nav = new NavButton[5]; RowCard state, left, right, power;
-    readonly FlatButton start = new FlatButton(), watch = new FlatButton(), calib = new FlatButton();
-    readonly KeyButton[] keys = new KeyButton[4]; readonly bool[] held = { true, true, true, true }; readonly System.Windows.Forms.Timer listen = new System.Windows.Forms.Timer();
-    readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer(); readonly Stopwatch clock = Stopwatch.StartNew();
-    volatile Release newer; // found on the website, not shown yet
-    string note = ""; bool calibrating, asking; int hadCaught, hadLost; double moodUntil; Mood mood;
-    const int Bar = 56, Wide = 456, High = 420, Control1 = 160;
-
-    public MainForm()
-    {
-        worker.Cfg = cfg;
-        Text = Title; Icon = Art.AppIcon(); BackColor = Art.Back; ForeColor = Art.Bright; Font = Art.Text(14, false);
-        FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; TopMost = true;
-        ClientSize = new Size(Wide, High); StartPosition = FormStartPosition.Manual; Location = new Point(20, 20);
-
-        string[] titles = { "Fishing", "Casting", "Reeling", "Extras", "Settings" };
-        buddy.SetBounds(12, 12, 32, 32); buddy.BackColor = Art.Back; Controls.Add(buddy);
-        for (int i = 0; i < 5; i++)
-        {
-            int which = i; pages[i] = new Page(titles[i], Wide - Bar - 1, High); pages[i].Location = new Point(Bar + 1, 0);
-            nav[i] = new NavButton(i, titles[i]); nav[i].SetBounds(0, i < 4 ? 58 + i * 46 : High - 52, Bar, 40); nav[i].Click += delegate { Open(which); }; tips.SetToolTip(nav[i], titles[i]);
-            Controls.Add(nav[i]); Controls.Add(pages[i]);
-        }
-
-        Page p = pages[0]; int w = p.Width - 2 * Page.Pad, half = (w - 10) / 2;
-        p.Head("Status"); state = p.Card(); state.Add("Phase", "-"); state.Add("Rod", "-"); state.Add("Mini-game", "-"); p.Under(state);
-        p.Head("Statistics"); left = p.Card(); left.Width = half; left.Add("Caught", "0"); left.Add("Lost", "0");
-        right = p.Card(); right.Left += half + 10; right.Width = w - half - 10; right.Add("Per hour", "-"); right.Add("Bar width", "-");
-        reel.BackColor = Art.Back; reel.SetBounds(Page.Pad, left.Bottom + 10, w, 46); p.Controls.Add(reel);
-        start.Fill = Art.Coral; start.Ink = Art.Ink; start.SetBounds(Page.Pad, High - 52, w - 130, 38); start.Click += delegate { Toggle(false); };
-        watch.SetBounds(Page.Pad + w - 120, High - 52, 120, 38); watch.Click += delegate { Toggle(true); }; p.Controls.Add(start); p.Controls.Add(watch);
-
-        p = pages[1]; p.Head("Cast"); RowCard c = p.Card();
-        Pick(c, "Mode", "Cast mode", "CastMode", new string[] { "Regular", "Perfect" });
-        Num(c, "Extra hold (Regular)", "FastExtraMs", 0, 1000, 10, "ms", "");
-        Num(c, "Recast without a bite", "BiteTimeoutSec", 5, 300, 5, "sec", ""); p.Under(c);
-        p.Head("Shake"); c = p.Card();
-        Pick(c, "Mode", "Shake mode", "ShakeMode", new string[] { "Click", "Navigation" });
-        Entry key = new Entry(); key.Inner.MaxLength = 1; key.Inner.Text = cfg.NavKey; key.Inner.TextChanged += delegate
-        {
-            string t = key.Inner.Text; for (int i = 0; i < 4 && t != ""; i++) if ((int)Hotkey.Of(cfg, i) == char.ToUpperInvariant(t[0]) && char.IsLetter(t[0])) { key.Inner.Text = cfg.NavKey; return; } // pressing it would stop the macro
-            cfg.NavKey = t;
-        }; c.Add("Navigation key", key, key.Inner, Control1);
-        Num(c, "Pause between shakes", "ShakePauseMs", 0, 2000, 10, "ms", "");
-
-        p = pages[2]; p.Head("Reel"); c = p.Card();
-        Num(c, "Click delay", "InputDelayMs", 0, 300, 2, "ms", "");
-        Num(c, "Wait after a reel", "RecastMs", 0, 15000, 50, "ms", "");
-        Pick(c, "Black Fairy key", "Black Fairy key", "ActionKey", new string[] { "Shift", "Right click", "Ctrl", "Alt", "Space", "E", "F", "Q", "R" });
-        p.Under(c);
-        p.Head("Position"); c = p.Card(); Pick(c, "Calibration", "Calibration", "Calibration", new string[] { "Automatic", "Manual" }); calib.Text = "Calibrate"; calib.Font = Art.Text(13, true); calib.Click += delegate { Calibrate(); }; c.Add("Draw the areas (Manual)", calib, calib, Control1); calib.AccessibleName = "Calibrate the reel and shake areas"; p.Under(c);
-        p.Head("Rod"); c = p.Card(); Num(c, "Hotbar slot", "RodSlot", 0, 9, 1, "", "off"); Num(c, "Take it out again after", "EquipSec", 2, 60, 1, "sec", "");
-
-        p = pages[3]; p.Head("Sovereign rods"); power = c = p.Card(); c.Add("Rod power", "-");
-        Pick(c, "Auto recharge", "Auto recharge, needs the Enchant Anywhere gamepass", "Recharge", new string[] { "On", "Off" }); p.Under(c);
-        p.Say("You need the Enchant Anywhere gamepass for this. At 50% power it uses Enchant Relics without a mutation from your inventory until the rod is full, so stock up first.", 54);
-        p.Head("Discord reports"); c = p.Card(); c.Add("Webhook reports", "In Coconet Plus");
-
-        p = pages[4]; p.Head("General"); c = p.Card(); Num(c, "Stop by itself after", "AutoStopMin", 0, 1440, 10, "min", "never");
-        Pick(c, "Updates (this is " + Updater.Say(Updater.Now) + ")", "Look for updates when the app opens", "Updates", new string[] { "On", "Off" });
-        p.Under(c);
-        p.Head("Hotkeys"); c = p.Card(); string[] jobs = { "Start", "Stop", "Calibrate", "Quit at once" };
-        for (int i = 0; i < 4; i++) { keys[i] = new KeyButton(cfg, i); keys[i].Changed += delegate { SaveCfg(); }; c.Add(jobs[i], keys[i], keys[i], Control1); tips.SetToolTip(keys[i], "Click, then press the new key. Start and stop can share one key."); } p.Under(c);
-        if (Shop.BuyPage != "") { p.Head("More"); c = p.Card(); FlatButton more = new FlatButton(); more.Text = "Get Plus"; more.Font = Art.Text(13, true); more.Click += delegate { Web.Open(Shop.BuyPage); }; c.Add("Coconet Plus", more, more, Control1); more.AccessibleName = "Get Coconet Plus"; }
-
-        Open(0); timer.Interval = 50; timer.Tick += delegate { RefreshUi(); }; timer.Start(); RefreshUi();
-        listen.Interval = 20; listen.Tick += delegate { Listen(); }; listen.Start();
-    }
-
-    void Listen()
-    {
-        bool busy = Worker.Pasting; foreach (KeyButton b in keys) busy |= b.Waiting; Keys[] k = new Keys[4]; bool[] hit = new bool[4]; Rectangle r;
-        for (int i = 0; i < 4; i++) k[i] = Hotkey.Of(cfg, i);
-        bool same = k[0] == k[1];
-        for (int i = 0; i < 4; i++) { if (i == 1 && same) continue; bool now = Hotkey.Down(k[i]); hit[i] = now && !held[i] && !busy; held[i] = now || busy; }
-        for (int i = 0; i < 4; i++)
-        {
-            // Keys that also write something only count in Roblox and in this app, and not together with Ctrl, Alt or the Windows key.
-            if (!hit[i] || !(k[i] >= Keys.F1 && k[i] <= Keys.F12) && (Hotkey.WithOthers || !(ActiveForm != null ? ActiveForm == this && !Typing : Worker.Focused(out r)))) continue;
-            if (i == 3) { worker.Stop(); SaveCfg(); Environment.Exit(0); }
-            else if (i == 2) Calibrate();
-            else if (same || worker.Running == (i == 1)) Toggle(false);
-            return;
-        }
-    }
-    bool Typing { get { TextBox t = ActiveControl as TextBox; return t != null && t.Visible && !(t.Parent is Stepper); } }
-
-    protected override void OnShown(EventArgs e)
-    {
-        base.OnShown(e);
-        if (cfg.Updates != "Off") ThreadPool.QueueUserWorkItem(delegate { newer = Updater.Find(); });
-    }
-    // Waits until nothing is running, so that it never gets in the way of a reel.
-    void Offer()
-    {
-        Release r = newer; if (r == null || asking || calibrating || worker.Running) return;
-        newer = null; asking = true;
-        try { using (UpdateForm f = new UpdateForm(r)) if (f.ShowDialog(this) == DialogResult.OK) Close(); } finally { asking = false; }
-    }
-
-    void Open(int which) { for (int i = 0; i < 5; i++) { pages[i].Visible = i == which; nav[i].On = i == which; } }
-
-    void Num(RowCard card, string name, string field, int min, int max, int step, string unit, string zero)
-    {
-        FieldInfo f = typeof(Config).GetField(field); Stepper n = new Stepper(min, max, step, (int)f.GetValue(cfg), unit, zero);
-        n.Changed += delegate { f.SetValue(cfg, n.Value); }; card.Add(name, n, n.Inner, Control1);
-    }
-
-    void Pick(RowCard card, string name, string said, string field, string[] choices)
-    {
-        FieldInfo f = typeof(Config).GetField(field); int at = Math.Max(0, Array.IndexOf(choices, (string)f.GetValue(cfg)));
-        if (choices.Length == 2) { Switch s = new Switch(choices, at); s.Changed += delegate { f.SetValue(cfg, s.Choice); }; card.Add(name, s, s, Control1); s.AccessibleName = said; return; }
-        FlatButton b = new FlatButton(); b.Menu = true; b.Text = choices[at]; b.Font = Art.Text(14, false);
-        ContextMenuStrip list = new ContextMenuStrip(); list.Renderer = new ToolStripProfessionalRenderer(new ListColors()); list.ShowImageMargin = false; list.Font = Art.Text(14, false);
-        foreach (string choice in choices) { string c = choice; ToolStripItem i = list.Items.Add(c); i.Click += delegate { b.Text = c; f.SetValue(cfg, c); }; }
-        b.Click += delegate { foreach (ToolStripItem i in list.Items) i.ForeColor = i.Text == b.Text ? Art.Coral : Art.Bright; list.Show(b, new Point(0, b.Height + 2)); }; card.Add(name, b, b, Control1); b.AccessibleName = said;
-    }
-    void Toggle(bool watchOnly)
-    {
-        if (calibrating || asking) return;
-        note = "";
-        if (worker.Running) { worker.Stop(); return; }
-        SaveCfg(); worker.Start(watchOnly);
-    }
-
-    void SaveCfg()
-    {
-        try { cfg.Save(); } catch (Exception e) { note = "Could not save settings: " + e.Message; }
-    }
-
-    void Calibrate()
-    {
-        if (calibrating || asking) return;
-        if (!cfg.ByHand) { note = "Calibration is automatic. To draw the areas yourself, choose Manual on the Reeling page first."; Open(0); return; }
-        Rectangle r;
-        if (!Worker.GameRect(Native.FindWindow(null, "Roblox"), out r)) { note = "Open Roblox first, then press " + Hotkey.Name(Hotkey.Of(cfg, 2)) + " while the reel bar is showing."; return; }
-        // Freeze the picture first, since the reel bar only shows for a few seconds.
-        Opacity = 0;
-        Bitmap shot = Frame.Shot(r);
-        Opacity = 1;
-        calibrating = true; worker.Stop(); note = "";
-        try
-        {
-            Config edit = new Config();
-            foreach (FieldInfo f in typeof(Config).GetFields(BindingFlags.Public | BindingFlags.Instance)) f.SetValue(edit, f.GetValue(cfg));
-            using (Calibrator c = new Calibrator(shot, edit))
-            {
-                c.TopMost = true;
-                if (c.ShowDialog(this) == DialogResult.OK)
-                {
-                    foreach (string n in new string[] { "ReelL", "ReelT", "ReelR", "ReelB", "ShakeL", "ShakeT", "ShakeR", "ShakeB" })
-                    { FieldInfo f = typeof(Config).GetField(n); f.SetValue(cfg, f.GetValue(edit)); }
-                    note = "Calibration saved."; SaveCfg();
-                }
-            }
-        }
-        finally { calibrating = false; shot.Dispose(); }
-    }
-
-    void RefreshUi()
-    {
-        bool on = worker.Running; double now = clock.Elapsed.TotalSeconds; MiniGame g = worker.Game; string phase = worker.Status, more = "";
-        if (worker.Caught > hadCaught) { mood = Mood.Happy; moodUntil = now + 1.6; } else if (worker.Lost > hadLost) { mood = Mood.Sad; moodUntil = now + 1.6; }
-        hadCaught = worker.Caught; hadLost = worker.Lost; if (now > moodUntil) mood = on ? Mood.Awake : Mood.Asleep; buddy.Mood = mood;
-        // "Stopped: reason" shows Stopped in the row and the whole reason below it.
-        int cut = phase.IndexOf(": "); if (cut > 0 && (phase.StartsWith("Stopped") || phase.StartsWith("Paused"))) { more = phase.Substring(cut + 2); more = char.ToUpper(more[0]) + more.Substring(1); if (!more.EndsWith(".") && !more.EndsWith("?")) more += "."; phase = phase.Substring(0, cut); }
-        if (!on && note != "") more = note; if (!on && more == "") more = "Keep the Roblox window in front while it runs.";
-        string doing = on && g != null && g.Doing != "" ? char.ToUpper(g.Doing[0]) + g.Doing.Substring(1) : "-";
-        power.Show(0, worker.PowerSaid); state.Show(0, phase); state.Show(1, worker.Rod == "" ? "-" : worker.Rod); state.Show(2, doing);
-        int perHour = worker.BusySeconds > 20 ? (int)(worker.Caught * 3600 / worker.BusySeconds) : 0;
-        left.Show(0, worker.Caught.ToString()); left.Show(1, worker.Lost.ToString()); right.Show(0, perHour > 0 ? perHour.ToString() : "-"); right.Show(1, worker.LastWidth > 0 ? (int)Math.Round(worker.LastWidth * 100) + "%" : "-");
-        start.Hint(Hotkey.Name(Hotkey.Of(cfg, on ? 1 : 0))); calib.Hint(Hotkey.Name(Hotkey.Of(cfg, 2)));
-        start.Text = on && !worker.WatchOnly ? "Stop" : "Start"; start.Enabled = !on || !worker.WatchOnly;
-        watch.Text = on && worker.WatchOnly ? "Stop watching" : "Watch only"; watch.Enabled = !on || worker.WatchOnly;
-        reel.Show(worker.Last, more);
-        if (newer != null) Offer();
-    }
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e); Native.PaintTitle(Handle, Art.Back, Art.Bright);
-    }
-
-    protected override void OnFormClosing(FormClosingEventArgs e)
-    {
-        listen.Stop(); worker.Stop(); SaveCfg();
-        base.OnFormClosing(e);
-    }
-}
-
 static class Program
 {
     [STAThread]
     static int Main(string[] args)
     {
         Native.SetProcessDPIAware(); Native.timeBeginPeriod(1);
+        if ("i".ToUpper() != "I") CultureInfo.DefaultThreadCurrentCulture = Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture; // Turkish has another capital i, which would keep words from being recognized
         if (args.Length == 2 && args[0] == "--selftest") return SelfTest.Run(args[1]);
         bool first;
         using (Mutex one = new Mutex(true, "FischMacroSingleInstance", out first))
@@ -2367,7 +2264,7 @@ static class Program
             if (!first) { MessageBox.Show("Coconet is already open."); return 1; }
             Updater.Clean();
             Application.EnableVisualStyles();
-            Application.Run(new MainForm());
+            new MainForm().ShowDialog();
         }
         return 0;
     }
@@ -2460,11 +2357,7 @@ static class SelfTest
                 pass &= hit && none; log.AppendLine((hit && none ? "PASS" : "FAIL") + " shake button at " + at + " found at " + p);
             }
         Application.EnableVisualStyles();
-        using (MainForm m = new MainForm())
-        {
-            m.Opacity = 0; m.ShowInTaskbar = false; m.Show(); Application.DoEvents();
-            using (Bitmap b = new Bitmap(m.Width, m.Height)) { m.DrawToBitmap(b, new Rectangle(Point.Empty, m.Size)); b.Save(Path.Combine(dir, "ui.png")); }
-        }
+        MainForm m = new MainForm(); m.ShowInTaskbar = false; m.Show(); MainForm.Pump(700); m.Save(Path.Combine(dir, "ui.png")); m.Close();
         bool same = Worker.Continued(0.73, 0.7) && Worker.Continued(0.99, 0.3), fresh = !Worker.Continued(0.2, 0.7) && !Worker.Continued(0.35, 1.5) && !Worker.Continued(0.8, 3);
         pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once");
         log.AppendLine(pass ? "ALL PASSED" : "SOME FAILED");
