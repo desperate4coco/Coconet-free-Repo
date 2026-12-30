@@ -327,7 +327,7 @@ class MainForm : Window
 
         c = NewPage(end, "The app itself."); g = NewGroup(c, "General"); Num(g, "Stop by itself after", "", "AutoStopMin", 0, 1440, 10, "min", "never"); Flip(g, "Shrink while it runs", "A small window at the side, so it does not cover the game or the chat.", "Shrink");
         Flip(g, "Look for updates", "This is version " + Updater.Say(Updater.Now) + ".", "Updates");
-        g = NewGroup(c, "Hotkeys"); string[] jobs = { "Start and stop", "Restart the app", "Calibrate", "Quit at once" }; for (int i = 0; i < 4; i++) { int k = i; keys[i] = Soft(Hotkey.Name(Hotkey.Of(cfg, i))); keys[i].Click += delegate { int was = waiting; StopWaiting(); if (was != k) { waiting = k; keys[k].Content = "Press a key"; keys[k].Foreground = Sea.Coral; } }; g.Add(jobs[i], i == 0 ? "Click, then press the new key." : "", keys[i]); }
+        g = NewGroup(c, "Hotkeys"); string[] jobs = { "Start and stop", "Restart the app", "Calibrate", "Quit at once" }; for (int i = 0; i < 4; i++) { int k = i; keys[i] = Soft(Hotkey.Name(Hotkey.Of(cfg, i))); keys[i].Click += delegate { int was = waiting; StopWaiting(); if (was != k) { waiting = k; keys[k].Content = "Press a key"; keys[k].Foreground = Sea.Coral; } }; g.Add(jobs[i], i == 0 ? "Click, then press the new key. Letters only work while Coconet is in front, F keys work anywhere." : i == 1 ? "Only while Coconet is in front, unless it is an F key." : "", keys[i]); }
         if (Shop.BuyPage != "") { g = NewGroup(c, "More"); Button more = Soft("Get Plus"); more.Click += delegate { Web.Open(Shop.BuyPage); }; g.Add("Coconet Plus", "", more); }
     }
     static Border Field(Control inside) { Border b = new Border(); b.Width = 190; b.Height = 36; b.Background = Sea.Field; b.CornerRadius = new CornerRadius(12); b.Padding = new Thickness(10, 0, 10, 0); b.Child = inside; return b; }
@@ -382,7 +382,7 @@ class MainForm : Window
         for (int i = 0; i < 4; i++)
         {
             // Keys that also write something only count in Roblox and in this app, and not together with Ctrl, Alt or the Windows key.
-            if (!hit[i] || !(k[i] >= F.Keys.F1 && k[i] <= F.Keys.F12) && (Hotkey.WithOthers || !(IsActive ? !Typing : Worker.Focused(out r)))) continue;
+            if (!hit[i] || !(k[i] >= F.Keys.F1 && k[i] <= F.Keys.F12) && (Hotkey.WithOthers || !(IsActive ? !Typing : i > 1 && Worker.Focused(out r)))) continue;
             if (i == 3) { worker.Stop(); SaveCfg(); Environment.Exit(0); } else if (i == 2) Calibrate(); else if (i == 1) Restart(); else Toggle(false); return;
         }
     }
