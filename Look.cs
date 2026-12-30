@@ -141,6 +141,7 @@ class Page : Panel
     public void Head(string text) { Put(text, 13, at, 20); at += 24; }
     public RowCard Card() { RowCard c = new RowCard(Pad, at, Width - 2 * Pad); Controls.Add(c); return c; }
     public void Under(Control c) { at = c.Bottom + 14; }
+    public void Say(string text, int h) { Label l = new Label(); l.Text = text; l.Font = Art.Text(13, false); l.ForeColor = Art.Muted; l.UseMnemonic = false; l.SetBounds(Pad, at - 6, Width - 2 * Pad, h); Controls.Add(l); at += h + 4; }
 }
 
 // A sidebar button: a thin icon, with a mark at the edge for the open page.
@@ -163,6 +164,7 @@ class NavButton : Button
             if (kind == 0) { g.DrawBezier(p, 3, 18, 5, 10, 8, 4, 14, 2); g.DrawLine(p, 14, 2, 14, 11); g.DrawEllipse(p, 11.5f, 11.5f, 5, 5); g.DrawLine(p, 5.6f, 11, 8.6f, 12.4f); } // a rod with its line out
             else if (kind == 1) { g.DrawLine(p, 10, 1.5f, 10, 5); g.DrawEllipse(p, 5, 5, 10, 10); g.DrawLine(p, 5, 10, 15, 10); g.DrawArc(p, 1, 11, 18, 8, 25, 130); } // a float on the water
             else if (kind == 2) { using (GraphicsPath r = Art.Round(new RectangleF(1, 6.5f, 18, 7), 5)) g.DrawPath(p, r); g.FillRectangle(b, 7, 6.5f, 6, 7); g.DrawLine(p, 10, 3, 10, 17); } // the reel bar
+            else if (kind == 3) { g.DrawLines(p, new PointF[] { new PointF(11.5f, 1.5f), new PointF(4, 11.5f), new PointF(9.5f, 11.5f), new PointF(8.5f, 18.5f), new PointF(16, 8.5f), new PointF(10.5f, 8.5f), new PointF(11.5f, 1.5f) }); } // power
             else foreach (float[] l in new float[][] { new float[] { 4, 13 }, new float[] { 10, 6 }, new float[] { 16, 12 } }) { g.DrawLine(p, 2, l[0], l[1] - 2.5f, l[0]); g.DrawEllipse(p, l[1] - 2.2f, l[0] - 2.2f, 4.4f, 4.4f); g.DrawLine(p, l[1] + 2.5f, l[0], 18, l[0]); } // sliders
         }
     }
@@ -219,7 +221,27 @@ class FlatButton : Button
         int a = TextRenderer.MeasureText(g, Text, Font, Size.Empty, mid).Width, b = Key == "" ? 0 : TextRenderer.MeasureText(g, Key, small, Size.Empty, mid).Width + 8, x = (Width - a - b) / 2;
         TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, a + 2, Height - 1), ink, mid); if (b > 0) TextRenderer.DrawText(g, Key, small, new Rectangle(x + a + 8, 1, b, Height - 1), Mix(ink, Fill, Enabled ? 0.3 : 0), mid);
     }
+    public void Hint(string key) { if (Key != key) { Key = key; Invalidate(); } }
     protected override void Dispose(bool all) { if (all) small.Dispose(); base.Dispose(all); }
+}
+// Shows a hotkey. Click it, then press the new key. Esc or a click elsewhere keeps the old one.
+class KeyButton : FlatButton
+{
+    readonly Config cfg; readonly int which; readonly Timer back = new Timer(); bool waiting; public event EventHandler Changed;
+    public bool Waiting { get { return waiting; } }
+    public KeyButton(Config cfg, int which) { this.cfg = cfg; this.which = which; Font = Art.Text(13, true); back.Interval = 1400; back.Tick += delegate { back.Stop(); Say(); }; Say(); }
+    void Say() { Text = waiting ? "Press a key" : Hotkey.Name(Hotkey.Of(cfg, which)); Ink = waiting ? Art.Coral : Art.Bright; Invalidate(); }
+    protected override void OnClick(EventArgs e) { base.OnClick(e); back.Stop(); waiting = !waiting; if (waiting) Focus(); Say(); }
+    protected override void OnLostFocus(EventArgs e) { if (waiting) { waiting = false; Say(); } base.OnLostFocus(e); }
+    protected override bool ProcessCmdKey(ref Message m, Keys k)
+    {
+        if (!waiting) return base.ProcessCmdKey(ref m, k);
+        k &= Keys.KeyCode; if (k == Keys.ShiftKey || k == Keys.ControlKey || k == Keys.Menu) return true; back.Stop();
+        if (k == Keys.Escape) { waiting = false; Say(); return true; }
+        string wrong = Hotkey.Wrong(cfg, which, k); if (wrong != "") { Text = wrong; Invalidate(); back.Start(); return true; } // still waiting for a better one
+        Hotkey.Set(cfg, which, k); waiting = false; Say(); if (Changed != null) Changed(this, EventArgs.Empty); return true;
+    }
+    protected override void Dispose(bool all) { if (all) back.Dispose(); base.Dispose(all); }
 }
 // A rounded field to type in.
 class Entry : Control
