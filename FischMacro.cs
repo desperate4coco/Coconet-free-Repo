@@ -18,7 +18,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Coconet")]
-[assembly: AssemblyVersion("2.1.0.0")]
+[assembly: AssemblyVersion("2.1.1.0")]
 
 static class Native
 {
@@ -66,7 +66,7 @@ class Config
     public double ShakeL = 0.08, ShakeT = 0.08, ShakeR = 0.92, ShakeB = 0.90;
     public int FastExtraMs = 0, ShakePauseMs = 20, InputDelayMs = 52;
     public int BiteTimeoutSec = 40, RecastMs = 0, AutoStopMin = 60, RodSlot = 1, EquipSec = 5, ReportMin = 30, WinX = 0, WinY = 0, WinW = 0, WinH = 0;
-    public string CastMode = "Regular", ShakeMode = "Click", NavKey = "\\", ActionKey = "Shift", Updates = "On", Discord = "On", Recharge = "Off", Webhook = "", StartKey = "P", RestartKey = "L", CalibrateKey = "F7", QuitKey = "F8", Calibration = "Automatic", Shrink = "On", Passive = "Off", Harpoon = "Off", Delay = "Automatic", AutoStop = ""; public int Lag = 0; // Lag: the delay measured on this PC, in ms // Automatic: the game's own layout. Manual: the boxes drawn by hand
+    public string CastMode = "Regular", ShakeMode = "Click", ActionKey = "Shift", Updates = "On", Discord = "On", Recharge = "Off", Webhook = "", StartKey = "P", RestartKey = "L", CalibrateKey = "F7", QuitKey = "F8", Calibration = "Automatic", Shrink = "On", Passive = "Off", Harpoon = "Off", Delay = "Automatic", AutoStop = ""; public int Lag = 0; // Lag: the delay measured on this PC, in ms // Automatic: the game's own layout. Manual: the boxes drawn by hand
 
 
     public bool Appraises { get { return false; } } public bool Enchanting { get { return false; } }
@@ -136,7 +136,7 @@ static class Hotkey
     // Empty when the key can be used, or else what is wrong with it.
     public static string Wrong(Config c, int i, Keys k)
     {
-        if (!Fits(k) || c.NavKey.Length == 1 && char.ToUpperInvariant(c.NavKey[0]) == (char)k && Letter(k)) return "Can't use that";
+        if (!Fits(k)) return "Can't use that";
         for (int o = 0; o < 4; o++) if (o != i && Of(c, o) == k) return "Already used";
         return "";
     }
@@ -1656,7 +1656,7 @@ partial class Worker
     void Loop()
     {
         string state = "cast"; double nearlyAt = 0, fishAt = 0, since = 0, lastShake = 0, fillAt = 0, began = Now, openAt = 0, hintAt = 0, tick = Now;
-        int shakes = 0, failedCasts = 0, extraHold = 0, tries = 0, equips = 0; double stuckAt = Now; bool sure = false; bool navOn = false; Point lastClick = Point.Empty;
+        int shakes = 0, failedCasts = 0, extraHold = 0, tries = 0, equips = 0; double stuckAt = Now; bool sure = false; Point lastClick = Point.Empty;
         RodEye eye = null, scout = new RodEye(); ReelBrain brain = null; bool plain = true, lostSight = false, filled = false; // plain: the usual panel with its text
         double lastFishX = 0.5, rodAt = -99, unread = -1, redAt = -9, fullAt = -99; int redSeen = 0; System.Threading.Tasks.Task<int> reading = null; double readAt = -99, artAt = -1, firstFish = -1, firstFill = -1; bool stirred = false; string kindNow = null, openerFor = ""; MiniGame opener = null;
         while (Running)
@@ -1766,7 +1766,7 @@ partial class Worker
                     if (RodMissing(Cfg.RodSlot, meterWorks, equips, tries, Now - stuckAt, Cfg.EquipSec)) { if (!Equip(game)) { Status = BannedText; return; } equips++; stuckAt = Now; continue; }
                     Wait(40); continue;
                 }
-                state = "shake"; since = Now; shakes = tries = retries = equips = 0; navOn = false; lastClick = Point.Empty; sure = !blind; continue;
+                state = "shake"; since = Now; shakes = tries = retries = equips = 0; lastClick = Point.Empty; sure = !blind; continue;
             }
 
             if (!hint) noReelAt = Now;
@@ -1820,7 +1820,7 @@ partial class Worker
                 if ((Now - lastShake) * 1000 >= Cfg.ShakePauseMs)
                 {
                     lastShake = Now;
-                    if (Cfg.ShakeMode == "Navigation") NavShake(ref navOn);
+                    if (Cfg.ShakeMode == "Navigation") NavShake();
                     else if (ClickShake(game, ref lastClick, ref lastShake)) { shakes++; Shakes++; }
                 }
                 Thread.Sleep(1);
@@ -2146,18 +2146,8 @@ partial class Worker
         }
         finally { Mouse(false); }
     }
-    void NavShake(ref bool navOn)
-    {
-        if (!navOn && Cfg.NavKey.Length > 0)
-        {
-            short vk = Native.VkKeyScan(Cfg.NavKey[0]);
-            if (vk != -1) Key((byte)(vk & 255));
-            navOn = true;
-            Thread.Sleep(50);
-        }
-        Key(0x53); // S moves the selection onto the button
-        Key(0x0D); // Enter presses it
-    }
+    // The game selects the shake button by itself now, so Enter alone presses it. Any other key would only take the selection away.
+    void NavShake() { Key(0x0D); }
 
     bool ClickShake(Rectangle game, ref Point lastClick, ref double lastShake)
     {
