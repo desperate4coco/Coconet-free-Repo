@@ -6,8 +6,11 @@ To build the app from it, double-click build.cmd. It only uses the compiler that
 Where to look:
 - Every Windows function the app calls directly is listed at the top of FischMacro.cs, in the class called Native.
   It looks at the screen and moves the mouse and keyboard. It never opens the Roblox process, reads its memory or changes its files.
-- Update.cs is the only part that uses the internet. It looks on the Coconet website for a newer version and asks before installing it.
+- Update.cs is the only part that uses the internet. It looks on GitHub and on the Coconet website for a newer version and asks before installing it.
   You can turn that off in Settings.
+- When the app opens, it also opens the Coconet Discord invite in your browser. You can turn that off in Settings too.
+- Harpoon.cs plays the harpoon gun mini-game.
+- Spear.cs plays the spear mini-game.
 - The only file it saves by itself is settings.ini, next to the app.
 
 The code is here to read and to check. Please do not sell it or pass off changed copies as Coconet.

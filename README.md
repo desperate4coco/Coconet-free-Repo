@@ -12,7 +12,7 @@ This is the full source code of the free version, so you can check for yourself 
 - Moves the mouse and presses keys, like you would
 - If you turn on Auto recharge: uses Enchant Relics from your inventory to refill a sovereign rod. It pastes the search text, so it uses the clipboard for a moment and then puts your text back
 - Saves your settings in `settings.ini`, next to the app
-- Looks on the Coconet website for a newer version, and asks before installing it. You can turn this off in Settings.
+- Looks on GitHub and on the Coconet website for a newer version, and asks before installing it. You can turn this off in Settings.
 
 ## What it doesn't do
 

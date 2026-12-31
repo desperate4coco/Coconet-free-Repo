@@ -18,13 +18,15 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Coconet")]
-[assembly: AssemblyVersion("2.0.5.0")]
+[assembly: AssemblyVersion("2.1.0.0")]
 
 static class Native
 {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint which);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
@@ -55,6 +57,8 @@ static class Native
     }
 }
 
+// Kept readable on purpose: settings.ini keys and the license check look these fields up by name, so the obfuscator must never rename them.
+[System.Reflection.Obfuscation(Exclude = true, ApplyToMembers = true)]
 class Config
 {
     // Regions are fractions of the game window: left, top, right, bottom.
@@ -62,15 +66,16 @@ class Config
     public double ShakeL = 0.08, ShakeT = 0.08, ShakeR = 0.92, ShakeB = 0.90;
     public int FastExtraMs = 0, ShakePauseMs = 20, InputDelayMs = 52;
     public int BiteTimeoutSec = 40, RecastMs = 0, AutoStopMin = 60, RodSlot = 1, EquipSec = 5, ReportMin = 30, WinX = 0, WinY = 0, WinW = 0, WinH = 0;
-    public string CastMode = "Regular", ShakeMode = "Click", NavKey = "\\", ActionKey = "Shift", Updates = "On", Recharge = "Off", Webhook = "", StartKey = "P", RestartKey = "L", CalibrateKey = "F7", QuitKey = "F8", Calibration = "Automatic", Shrink = "On", Passive = "Off", Delay = "Automatic"; public int Lag = 0; // Lag: the delay measured on this PC, in ms // Automatic: the game's own layout. Manual: the boxes drawn by hand
+    public string CastMode = "Regular", ShakeMode = "Click", NavKey = "\\", ActionKey = "Shift", Updates = "On", Discord = "On", Recharge = "Off", Webhook = "", StartKey = "P", RestartKey = "L", CalibrateKey = "F7", QuitKey = "F8", Calibration = "Automatic", Shrink = "On", Passive = "Off", Harpoon = "Off", Delay = "Automatic", AutoStop = ""; public int Lag = 0; // Lag: the delay measured on this PC, in ms // Automatic: the game's own layout. Manual: the boxes drawn by hand
 
 
+    public bool Appraises { get { return false; } } public bool Enchanting { get { return false; } }
     static string FilePath { get { return Path.Combine(Application.StartupPath, "settings.ini"); } }
 
     public static Config Load()
     {
         Config c = new Config();
-        if (!File.Exists(FilePath)) return c;
+        if (!File.Exists(FilePath)) { c.AutoStop = "Off"; return c; }
         foreach (string line in File.ReadAllLines(FilePath))
         {
             int i = line.IndexOf('=');
@@ -81,6 +86,8 @@ class Config
             catch (FormatException) { }
             catch (OverflowException) { }
         }
+        if (c.AutoStop == "") c.AutoStop = c.AutoStopMin > 0 && c.AutoStopMin != 60 ? "On" : "Off"; // from an older version: only a time the player picked stays on (60 was the usual, 0 meant never)
+        if (c.AutoStopMin < 1) c.AutoStopMin = 60;
         return c;
     }
 
@@ -1637,7 +1644,7 @@ partial class Worker
 
     void Run()
     {
-        try { Loop(); }
+        try { if (Cfg.Harpoon == "Passive" || Cfg.Harpoon == "Active") HarpoonLoop(); else if (Cfg.Harpoon == "Spear") SpearLoop(); else Loop(); }
         catch (Exception e) { Status = "Stopped by an error: " + e.Message; }
         finally
         {
@@ -1656,7 +1663,7 @@ partial class Worker
         {
             Rectangle game;
             bool passive = Cfg.Passive == "On" && !WatchOnly; // the player casts and shakes, only the reeling is done here
-            if (!WatchOnly && !passive && Cfg.AutoStopMin > 0 && Now - began > Cfg.AutoStopMin * 60)
+            if (!WatchOnly && !passive && Cfg.AutoStop == "On" && Now - began > Cfg.AutoStopMin * 60)
             { Status = "Stopped: reached the auto-stop time"; return; }
             if (!Focused(out game))
             {
@@ -2055,6 +2062,7 @@ partial class Worker
     bool thin; // the meter is too small here to be more than a stripe
     int retries; bool meterWorks; // the power meter has been read at least once since Start
 
+    static Frame Look(Rectangle area, bool widen) { return Frame.Grab(area); }
     // Returns 0 if interrupted, 1 if the line was cast, 2 if the game ignored the press.
     int Cast(Rectangle game, int extraHold, bool blind)
     {
@@ -2065,7 +2073,7 @@ partial class Worker
         int scenery = -99, found, thinAt = -99, thinSeen = 0; Frame before = null; // the meter stands on either side of the angler, depending on the camera
         if (!down) // a button still held from the last reel has already started this cast
         {
-            Detector.Meter(Frame.Grab(area), k, -99, out scenery);
+            Detector.Meter(Look(area, true), k, -99, out scenery);
             if (scenery >= 0)
             {
                 // Either scenery that looks like a meter, which stays, or the fading meter of a line that is already on its way.
@@ -2073,7 +2081,7 @@ partial class Worker
                 while (Now < until)
                 {
                     if (!Wait(15)) return 0;
-                    Detector.Meter(Frame.Grab(area), k, -99, out found);
+                    Detector.Meter(Look(area, true), k, -99, out found);
                     if (Math.Abs(found - scenery) > 60 * k) { meterWorks = true; CastInfo = "went out by itself"; return 1; }
                 }
             }
@@ -2087,7 +2095,7 @@ partial class Worker
             while (Now < release - 0.02)
             {
                 if (!Running || !Focused(out r)) return 0;
-                Frame look = Frame.Grab(area); double t = Now - start, fill = Detector.Meter(look, k, scenery, out found); int stripe;
+                Frame look = Look(area, true); double t = Now - start, fill = Detector.Meter(look, k, scenery, out found); int stripe;
                 if (fill < 0 && !seen && scenery < 0 && Detector.Thin(before, look, k, out stripe)) // twice in the same place, to be sure
                 {
                     if (Math.Abs(stripe - thinAt) > 2) { thinAt = stripe; thinSeen = 1; }
@@ -2154,7 +2162,7 @@ partial class Worker
     bool ClickShake(Rectangle game, ref Point lastClick, ref double lastShake)
     {
         Rectangle area = Cfg.Shake(game); Point p;
-        if (!Detector.Shake(Frame.Grab(area), game.Height, out p)) return false;
+        if (!Detector.Shake(Look(area, false), game.Height, out p)) return false;
         p.Offset(area.Location);
         MoveTo(p.X, p.Y);
         if (!Wait(17)) return false; // one game frame to notice the cursor, one to notice the press
@@ -2359,7 +2367,7 @@ static class SelfTest
         Application.EnableVisualStyles();
         MainForm m = new MainForm(); m.ShowInTaskbar = false; m.Show(); MainForm.Pump(700); m.Save(Path.Combine(dir, "ui.png")); m.Close();
         bool same = Worker.Continued(0.73, 0.7) && Worker.Continued(0.99, 0.3), fresh = !Worker.Continued(0.2, 0.7) && !Worker.Continued(0.35, 1.5) && !Worker.Continued(0.8, 3);
-        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once");
+        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once"); pass &= SpearTest.Run(log);
         log.AppendLine(pass ? "ALL PASSED" : "SOME FAILED");
         File.WriteAllText(Path.Combine(dir, "selftest.txt"), log.ToString());
         return pass ? 0 : 1;

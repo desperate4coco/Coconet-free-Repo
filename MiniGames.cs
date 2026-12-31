@@ -81,7 +81,8 @@ static class RodName
     }
 
     // The words in a picture, each with its box.
-    static List<KeyValuePair<string, RectangleF>> Words(Bitmap src, int scale)
+    static List<KeyValuePair<string, RectangleF>> Words(Bitmap src, int scale) { return Words(src, scale, ref engine); }
+    static List<KeyValuePair<string, RectangleF>> Words(Bitmap src, int scale, ref Windows.Media.Ocr.OcrEngine engine)
     {
         List<KeyValuePair<string, RectangleF>> found = new List<KeyValuePair<string, RectangleF>>(); int w = src.Width * scale, h = src.Height * scale;
         using (Bitmap b = new Bitmap(w, h, PixelFormat.Format32bppArgb))
