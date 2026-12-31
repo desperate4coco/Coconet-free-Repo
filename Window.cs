@@ -324,10 +324,7 @@ class MainForm : Window
     {
         int end = Titles.Length - 1; Columns c = NewPage(1, "How the line goes out, and how it shakes."); Group g = NewGroup(c, "Cast");
         Two(g, "Mode", "Regular is quicker. Perfect waits for a full bar.", "CastMode", "Regular", "Perfect"); Num(g, "Extra hold", "Only for Regular", "FastExtraMs", 0, 1000, 10, "ms", ""); Num(g, "Recast without a bite", "", "BiteTimeoutSec", 5, 300, 5, "sec", "");
-        g = NewGroup(c, "Shake"); Two(g, "Mode", "", "ShakeMode", "Click", "Navigation"); Num(g, "Pause between shakes", "", "ShakePauseMs", 0, 2000, 10, "ms", "");
-        TextBox key = new TextBox(); key.MaxLength = 1; key.FontSize = 14; key.Text = cfg.NavKey; key.TextChanged += delegate { string t = key.Text; for (int i = 0; i < 4 && t != ""; i++) if ((int)Hotkey.Of(cfg, i) == char.ToUpperInvariant(t[0]) && char.IsLetter(t[0])) { key.Text = cfg.NavKey; return; } cfg.NavKey = t; }; // a hotkey here would stop the macro
-        g.Add("Navigation key", "Only for Navigation", Field(key));
-
+        g = NewGroup(c, "Shake"); Two(g, "Mode", "Click finds the button and clicks it. Navigation just presses Enter.", "ShakeMode", "Click", "Navigation"); Num(g, "Pause between shakes", "", "ShakePauseMs", 0, 2000, 10, "ms", "");
         c = NewPage(2, "The bar, the rod and the areas on the screen."); g = NewGroup(c, "Reel"); Two(g, "Click delay", "Automatic measures how fast this PC is, so slow laptops steer well too.", "Delay", "Automatic", "Manual"); Num(g, "Delay", "Only for Manual", "InputDelayMs", 0, 300, 2, "ms", ""); Num(g, "Wait after a reel", "", "RecastMs", 0, 15000, 50, "ms", "");
         g = NewGroup(c, "Position"); Two(g, "Calibration", "Automatic fits most screens.", "Calibration", "Automatic", "Manual"); calib.Style = (Style)styles["Soft"]; calib.Height = 36; calib.Width = 190; calib.Content = calibText; calib.Click += delegate { Calibrate(); }; g.Add("Draw the areas", "Only for Manual", calib);
         g = NewGroup(c, "Rod"); Num(g, "Hotbar slot", "", "RodSlot", 0, 9, 1, "", "off"); Num(g, "Take it out again after", "", "EquipSec", 2, 60, 1, "sec", ""); g = NewGroup(c, "Black Fairy"); One(g, "Action key", "The key you use for its stones", "ActionKey", new string[] { "Shift", "Right click", "Ctrl", "Alt", "Space", "E", "F", "Q", "R" });
