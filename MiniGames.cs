@@ -40,7 +40,7 @@ class View
 static class RodName
 {
     public const string Banned = "Stellarwave Melody";
-    static readonly string[] Special = { "Black Fairy", "Lullaby", "Requiem", "Dreambreaker", "Tranquility Rod", "Pinion's Aria", "Meteoric Rod", "Apollo's Sunshot", "Noiseform", "Verdant Oath", "Rod of the Singularity", "Bellona's Waraxe" };
+    static readonly string[] Special = { "Black Fairy", "Lullaby", "Requiem", "Dreambreaker", "Tranquility Rod", "Pinion's Aria", "Meteoric Rod", "Apollo's Sunshot", "Noiseform", "Verdant Oath", "Rod of the Singularity", "Bellona's Waraxe", "Oppressor" };
     static Windows.Media.Ocr.OcrEngine engine; static readonly object gate = new object();
     public static string Error = "";
 
@@ -280,6 +280,7 @@ abstract class MiniGame
             case "Verdant Oath": return new Sprout();
             case "Noiseform": return new Beams();
             case "Meteoric Rod": return new Meteors();
+            case "Oppressor": return new Riposte();
         }
         return null;
     }
@@ -1103,6 +1104,189 @@ class Meteors : MiniGame
         }
         if (t < Land + 0.08 && counted) { Doing = "dodging a meteor"; if (X > -0.1 && X < 1.1) Wish.Targets.Add(new double[] { Land, X, path.Count < 5 ? 0.1 : path.Count < 8 ? 0.085 : 0.07, -300 }); }
         else { Doing = "watching for meteors"; if (t > Land + 0.08 && t < Land + 0.3) path.Clear(); }
+    }
+}
+// Oppressor: a marker of four white corners closes in on a spot of the track, and then a black orb strikes it. The bar has to cover
+// that spot and the action key has to go down while the box between the corners glows blue, the last quarter second before the orb strikes. It then bounces off and strikes once more, without any marker.
+// A miss turns the panel red and stops the bar for two seconds. The bar is steel, and dark green while the fish is off it; the fish is a sword.
+class Riposte : MiniGame
+{
+    const double Closing = 1.55;     // from the marker's first picture to the orb touching the track
+    static readonly double[] Widths = { 130, 120, 104, 87, 72, 61, 54 }, Before = { 1.07, 1.03, 0.91, 0.76, 0.595, 0.45, 0.29 }; // how wide the marker is, that long before the orb touches
+    readonly List<double> guesses = new List<double>(); double strayX; int strays, sightings; List<double[]> still = new List<double[]>();
+    public double Mark = -1, Wide, Strike = -9, OrbX = -1, OrbY = -1; public bool Red, Second, Blue; double barL = -1, barR = -1, barAt = -9;
+    double first = -9, lastMark = -9, pressed = -9, width = 0.43, lastSword = -1, swordAt = -9, now, parried = -9, redAt = -9; int presses; bool flash;
+    readonly List<double> widths = new List<double>(); readonly List<double[]> path = new List<double[]>();
+    public Riposte() { Doing = "waiting for the orb"; }
+    public static double Width(double before) { if (before >= 1.14) return 141; if (before < 0.2) return 48; for (int i = 1; i < Widths.Length; i++) if (before >= Before[i] && before < Before[i - 1]) return Widths[i] + (Widths[i - 1] - Widths[i]) * (before - Before[i]) / (Before[i - 1] - Before[i]); return before > 1 ? 131 : 50; } // for the self-test
+    public override bool Own { get { return true; } }
+    public override double Shaky { get { return 0.7; } } // a strike throws the whole panel around
+
+    static double Lum(Frame f, double x, double y) { int xi = (int)Math.Round(x), yi = (int)Math.Round(y); return xi < 0 || yi < 0 || xi >= f.W || yi >= f.H ? -1 : View.Lum(f.Px[yi * f.W + xi]); }
+    static double Mean(Frame f, double k, double x, int from, int to) { double s = 0; int n = 0; for (int y = from; y <= to; y += 3) { double l = Lum(f, x, y * k); if (l >= 0) { s += l; n++; } } return n == 0 ? 0 : s / n; }
+
+    // The marker's two upright sides: pure white above and below the middle of the track, with a gap between.
+    static bool Side(Frame f, double k, int x) { for (int y = 87; y <= 93; y += 3) if (Lum(f, x, y * k) < 205) return false; for (int y = 115; y <= 121; y += 3) if (Lum(f, x, y * k) < 205) return false; return Lum(f, x, 104 * k) < 200; }
+    static bool Corners(Frame f, out double mid, out double wide)
+    {
+        double k = f.W / 778.0; mid = wide = 0; List<double> at = new List<double>(); int start = -1;
+        for (int x = 0; x <= f.W; x++) { bool on = x < f.W && Side(f, k, x); if (on && start < 0) start = x; else if (!on && start >= 0) { if (x - start < 9 * k) at.Add((start + x - 1) / 2.0); start = -1; } }
+        double best = 0;
+        for (int i = 0; i < at.Count; i++) for (int j = i + 1; j < at.Count; j++)
+            {
+                double w = (at[j] - at[i]) / k; if (w < 40 || w > 175) continue; int ok = 0;
+                for (int n = 0; n < 2; n++) for (int d = 4; d <= 10; d += 3) { double x = n == 0 ? at[i] + d * k : at[j] - d * k; if (Math.Max(Lum(f, x, 79 * k), Lum(f, x, 80 * k)) > 190) ok++; if (Math.Max(Lum(f, x, 129 * k), Lum(f, x, 130 * k)) > 190) ok++; }
+                if (ok >= 9 && ok > best) { best = ok; mid = (at[i] + at[j]) / 2 / f.W; wide = w; }
+            }
+        return best > 0;
+    }
+
+    public override bool Bar(Frame f, out double left, out double right)
+    {
+        double k = f.W / 778.0, mid, wide; int w = f.W; left = right = 0; bool mark = Corners(f, out mid, out wide); double hide = mark ? mid : now < Strike + 0.25 && now > Strike - 0.15 ? Mark : -1, reach = (mark ? wide / 2 + 4 : 42) * k;
+        int a = 0, b = 0, from = 0, best = 0, sum = 0; int[] kind = new int[w];
+        for (int x = 0; x < w; x++)
+        {
+            double l = Mean(f, k, x, 91, 100); kind[x] = hide >= 0 && Math.Abs(x - hide * w) < reach || lastSword >= 0 && Math.Abs(x - lastSword * w) < 9 * k ? 0 : l > 17 ? 1 : -2;
+            sum += kind[x]; if (sum <= 0) { sum = 0; from = x + 1; } else if (sum > best) { best = sum; a = from; b = x + 1; }
+        }
+        if (best < 90 * k) return false;
+        while (a < b && kind[a] <= 0) a++; while (b > a && kind[b - 1] <= 0) b--;
+        bool openL = a > 0 && kind[a - 1] == 0, openR = b < w && kind[b] == 0; double size = width * w;
+        if (openL && !openR && b - a < size) a = (int)Math.Max(0, b - size); else if (openR && !openL && b - a < size) b = (int)Math.Min(w, a + size);
+        else if (!openL && !openR && !mark && hide < 0 && a > 2 && b < w - 2) { widths.Add((b - a) / (double)w); if (widths.Count > 15) widths.RemoveAt(0); List<double> q = new List<double>(widths); q.Sort(); width = q[q.Count / 2]; }
+        if (b - a > (widths.Count > 4 ? Math.Min(0.62, width * 1.25) : 0.62) * w) return false; // the panel is being thrown around
+        left = a / (double)w; right = b / (double)w; barL = left; barR = right; barAt = now; return true;
+    }
+
+    // The box between the corners lights up pale blue: that is when a parry counts. Without the glow there is the bar or nothing, both darker.
+    bool Glows(Frame f)
+    {
+        double k = f.W / 778.0; int lit = 0, n = 0; if (Wide > 64) return false;
+        foreach (int side in new int[] { -1, 1 }) for (int d = 13; d <= 19; d += 2) for (int y = 90; y <= 96; y += 2)
+                { int xi = (int)Math.Round(Mark * f.W + side * d * k), yi = (int)Math.Round(y * k); if (xi < 0 || xi >= f.W || yi >= f.H) continue; int p = f.Px[yi * f.W + xi], r = (p >> 16) & 255, b = p & 255; n++; if (View.Lum(p) > 138 && b > r + 8) lit++; }
+        return n > 8 && lit > n * 0.6;
+    }
+
+    public override bool Fish(Frame f, out double x)
+    {
+        double k = f.W / 778.0, best = 0; x = -1; int[] above = { 63, 67, 71, 75 }, inside = { 87, 91, 95, 99, 103 };
+        for (int i = (int)(3 * k); i < f.W - 3 * k; i++)
+        {
+            int up = 0, on = 0; double gain = 0;
+            foreach (int y in above) { int p = f.Px[(int)Math.Round(y * k) * f.W + i], r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255; if (b > r + 13 && g > r && r > 110 && r < 225 || r > 140 && r > g + 70) up++; }
+            if (up < 3) continue;
+            foreach (int y in inside) { double l = Lum(f, i, y * k), side = Math.Min(Lum(f, i - 10 * k, y * k), Lum(f, i + 10 * k, y * k)); if (l > 75 && l > side + 18) { on++; } gain += Math.Min(120, l - side); }
+            if (on < 4) continue; double score = gain + up * 15 - (lastSword >= 0 && now - swordAt < 0.5 ? 200 * Math.Min(1, Math.Abs(i / (double)f.W - lastSword) * 2) : 0);
+            if (score > best) { best = score; x = i; }
+        }
+        if (x < 0) return false;
+        double l2 = 0, n2 = 0; for (int i = (int)(x - 6 * k); i <= x + 6 * k; i++) { double m = Mean(f, k, i, 87, 103), side = Math.Min(Mean(f, k, x - 11 * k, 87, 103), Mean(f, k, x + 11 * k, 87, 103)); if (m > side + 15) { l2 += i * (m - side); n2 += m - side; } }
+        if (n2 > 0) x = l2 / n2; x = (x + 0.5) / f.W;
+        if (lastSword >= 0 && now - swordAt < 0.6 && Math.Abs(x - lastSword) > 0.07 + 0.8 * (now - swordAt)) { strays = Math.Abs(x - strayX) < 0.03 ? strays + 1 : 0; strayX = x; if (strays < 4) return false; } // no fish jumps that far
+        strays = 0; lastSword = x; swordAt = now; return true;
+    }
+
+    static bool Reddened(Frame f) { double k = f.W / 778.0; int red = 0, n = 0; foreach (int y in new int[] { 86, 117, 118 }) for (int x = 10; x < 770; x += 12) { int p = f.Px[(int)(y * k) * f.W + (int)(x * k)], r = (p >> 16) & 255, g = (p >> 8) & 255; n++; if (r > g * 1.5 && r > 60) red++; } return red > n * 0.5; }
+
+    public override Rectangle Area(Rectangle track) { double k = track.Width / 778.0; return new Rectangle(track.X - (int)(60 * k), track.Y - (int)(520 * k), track.Width + (int)(120 * k), (int)(600 * k)); }
+
+    // The orb: a black ball about 62 across, with something lighter around most of it.
+    bool Orb(View v, double nearX, double nearY, double reach, out double x, out double y)
+    {
+        double k = v.K; double best = 0.6; x = y = 0; double step = 6 * k;
+        double x1 = nearX, y1 = nearY, sx = 0, sy = 0; int sn = 0;
+        for (double cy = Math.Max(v.Y0 + 34 * k, nearY - reach); cy <= Math.Min(v.Track.Y + 20 * k, nearY + reach); cy += step)
+            for (double cx = Math.Max(v.Track.X - 20 * k, nearX - reach); cx <= Math.Min(v.Track.Right + 20 * k, nearX + reach); cx += step)
+            {
+                if (View.Lum(v.At(cx, cy)) > 45 || still.Exists(q => Math.Abs(q[0] - cx) < 14 * k && Math.Abs(q[1] - cy) < 14 * k)) continue; int dark = 0, n = 0, light = 0, m = 0;
+                for (int i = 0; i < 16; i++) { double c = Math.Cos(i * Math.PI / 8), s = Math.Sin(i * Math.PI / 8); foreach (int r in new int[] { 10, 18, 25 }) { int p = v.At(cx + c * r * k, cy + s * r * k); if (p < 0) continue; n++; if (View.Lum(p) < 48) dark++; } int q = v.At(cx + c * 41 * k, cy + s * 41 * k); if (q >= 0) { m++; if (View.Lum(q) > 58) light++; } }
+                if (n < 40 || dark < n * 0.86) continue; double score = dark / (double)n * 0.5 + light / (double)Math.Max(1, m) * 0.5 - 0.15 * Math.Min(1, Math.Sqrt((cx - x1) * (cx - x1) + (cy - y1) * (cy - y1)) / reach); if (score > best + 0.03) { best = score; sx = cx; sy = cy; sn = 1; } else if (score > best - 0.03 && sn > 0 && Math.Abs(cx - sx / sn) < 30 * k && Math.Abs(cy - sy / sn) < 30 * k) { sx += cx; sy += cy; sn++; } // several places fit about as well: their middle
+            }
+        if (sn > 0) { x = sx / sn; y = sy / sn; } return sn > 0;
+    }
+
+    public override void See(View v, double t, double land)
+    {
+        now = t; Tap = false; Wish.Targets.Clear(); double k = v.K; Rectangle r = RodEye.Region(v.Track); int dx = r.X - v.X0, dy = r.Y - v.Y0; if (dx < 0 || dy < 0 || dx + r.Width > v.F.W || dy + r.Height > v.F.H) return;
+        Frame f = v.F.Cut(dx, dy, r.Width, r.Height); double mid, wide; Blue = false; Red = Reddened(f); if (Red) redAt = t;
+        if (Corners(f, out mid, out wide))
+        {
+            if (t - lastMark > 0.5 || Math.Abs(mid - Mark) > 0.05) { first = t; presses = 0; Second = false; path.Clear(); guesses.Clear(); sightings = 0; }
+            sightings++; lastMark = t; Mark = mid; Wide = wide;
+            for (int i = 1; i < Widths.Length; i++) if (wide <= Widths[i - 1] && wide > Widths[i]) { guesses.Add(t + Before[i] + (Before[i - 1] - Before[i]) * (wide - Widths[i]) / (Widths[i - 1] - Widths[i])); break; }
+            List<double> q = new List<double>(guesses); q.Sort(); Strike = q.Count > 3 ? q[q.Count / 2] : first + Closing; Blue = Glows(f);
+        }
+        bool flashes = Flash(v, f); if (flashes && !flash && t > Strike + 0.04 && presses > 0 && t - pressed < 0.6 && !Second) { Second = true; parried = t; path.Clear(); still.Clear(); presses = 0; Strike = -9; } flash = flashes;
+        if (Second) Bounce(v, t);
+        if (Red || t > Strike + 0.3) { if (t - lastMark > 0.3 && !Second || Red) { Strike = -9; presses = 0; Second = false; } Doing = Red ? "missed it, the bar is stuck for a moment" : "waiting for the orb"; if (!Second) return; }
+        if (Strike < 0 || !Second && (sightings < 4 || Strike - lastMark > 0.25 && t - lastMark > 0.25)) return; // scenery can look like a marker for a moment, but it does not stay and close in
+        Doing = Second ? "parrying the bounce" : "parrying the orb"; if (Strike > land - 0.12) foreach (double before in new double[] { 0.22, 0.11, 0 }) Wish.Targets.Add(new double[] { Strike - before, Mark, 0, 300 }); // well inside the bar for as long as the box is blue
+        // The blue box says when. The clock is for the bounce, which has no box, and in case the blue cannot be seen.
+        bool covered = t - barAt > 0.2 || Mark > barL + 0.01 && Mark < barR - 0.01, due = Second ? land >= Strike - 0.08 : Blue && covered || land >= Strike - 0.07;
+        if (due && land < Strike + 0.1 && presses < 2 && t - pressed > 0.09) { Tap = true; pressed = t; if (presses++ == 0) Hits++; }
+    }
+
+    // A parry lights up around the spot, with white rings that reach far above and below the track.
+    bool Flash(View v, Frame f)
+    {
+        if (Mark < 0) return false; double k = f.W / 778.0; int white = 0, n = 0;
+        for (double x = Mark * f.W - 30 * k; x <= Mark * f.W + 30 * k; x += 4 * k) for (int y = 88; y <= 120; y += 4) { double l = Lum(f, x, y * k); if (l < 0) continue; n++; if (l > 165) white++; }
+        return n > 0 && white > n * 0.33 && t0(lastMark) > 0.04;
+    }
+    double t0(double since) { return now - since; }
+
+    // After a parry the orb flies up and comes down somewhere else. Its way is followed, and where and when it will strike worked out from that.
+    void Bounce(View v, double t)
+    {
+        double k = v.K, goal = v.Track.Y + v.Track.Height / 2.0, x, y; if (t - parried > 2.2) { Second = false; Strike = -9; return; }
+        double nx = v.Track.X + Mark * v.Track.Width, ny = goal - 90 * k, reach = (120 + 900 * Math.Min(0.3, t - parried)) * k; if (path.Count > 0) { double[] q = path[path.Count - 1]; nx = q[1]; ny = q[2]; reach = (60 + 1500 * Math.Min(0.15, t - q[0])) * k; if (t - q[0] > 0.3) path.Clear(); }
+        if (!Orb(v, nx, ny, reach, out x, out y)) return; OrbX = x; OrbY = y; path.Add(new double[] { t, x, y }); if (path.Count > 12) path.RemoveAt(0); if (path.Count < 3) return;
+        double[] old = path.Find(q => t - q[0] < 0.2); if (t - old[0] > 0.1 && Math.Abs(old[1] - x) + Math.Abs(old[2] - y) < 9 * k && goal - y < 130 * k) { still.Add(new double[] { x, y }); path.Clear(); Strike = -9; return; } // part of the panel, not the orb
+        double t0 = path[path.Count - 1][0], at0, slope, x0, vx; List<double[]> side = new List<double[]>(), fall = new List<double[]>(); foreach (double[] q in path) if (t0 - q[0] < 0.12) { side.Add(new double[] { q[0] - t0, q[1] }); fall.Add(new double[] { q[0] - t0, q[2] }); }
+        if (side.Count < 3 || !Line(side, 1, out x0, out vx) || !Line(fall, 1, out at0, out slope)) return;
+        if (slope < 60 * k) { if (slope > -400 * k) Wish.Targets.Add(new double[] { t + 0.35, Math.Max(0.03, Math.Min(0.97, (x0 + vx * 0.35 - v.Track.X) / v.Track.Width)), 0.03, 40 }); return; } // still rising: only lean towards it
+        double far = goal - 26 * k - at0, pull = 0, left = far / slope; // it falls faster and faster
+        if (path.Count >= 6) { double[] m = path[path.Count - 4], n = path[path.Count - 6]; double v1 = (y - m[2]) / Math.Max(0.01, t - m[0]), v2 = (m[2] - n[2]) / Math.Max(0.01, m[0] - n[0]); pull = Math.Max(0, Math.Min(5000 * k, 2 * (v1 - v2) / Math.Max(0.02, t - n[0]))); }
+        if (pull > 300 * k && far > 0) left = (-slope + Math.Sqrt(slope * slope + 2 * pull * far)) / pull;
+        if (left < -0.2 || left > 0.8) return;
+        Strike = t0 + Math.Max(0, left); Mark = Math.Max(0.02, Math.Min(0.98, (x0 + vx * left - v.Track.X) / v.Track.Width));
+    }
+}
+// Draws an Oppressor reel the way it looks in the game and plays one orb on it, for the self-test.
+static class RiposteTest
+{
+    public static bool Run(System.Text.StringBuilder log)
+    {
+        Rectangle track = new Rectangle(60, 520, 778, 36); Riposte g = new Riposte(); double strike = 1.9, key = -1; int good = 0, n = 0, early = 0; const double spot = 0.5, fish = 0.68, from = 0.35, to = 0.78;
+        for (double t = 0; t < 2.1; t += 1 / 30.0)
+        {
+            double wide = t < 0.35 || t > strike ? 0 : Riposte.Width(strike - t);
+            using (Bitmap b = new Bitmap(898, 640, PixelFormat.Format32bppRgb))
+            {
+                using (Graphics c = Graphics.FromImage(b)) Paint(c, track, t, wide, spot, fish, from, to, strike);
+                Frame w = Frame.FromBitmap(b); Rectangle r = RodEye.Region(track); Frame f = w.Cut(r.X, r.Y, r.Width, r.Height); double l, h, x;
+                if (t < strike - 0.1) { n++; bool sees = g.Fish(f, out x); if (sees && Math.Abs(x - fish) < 0.01 && g.Bar(f, out l, out h) && Math.Abs(l - from) < 0.015 && Math.Abs(h - to) < 0.015) good++; }
+                g.See(new View(w, 0, 0, track), t, t + 0.05); if (g.Tap) { if (t < strike - 0.25) early++; if (key == -1) key = t + 0.05 - strike; }
+            }
+        }
+        bool ok = good >= n * 0.95 && early == 0 && key > -0.25 && key < -0.1 && Math.Abs(g.Mark - spot) < 0.01;
+        log.AppendLine((ok ? "PASS" : "FAIL") + " Oppressor: reads the reel in " + good + " of " + n + " pictures, key " + (key > -1 ? (-key * 1000).ToString("0") + " ms before the orb strikes, while the box is blue" : "never pressed")); return ok;
+    }
+    static void Paint(Graphics c, Rectangle track, double t, double wide, double spot, double fish, double from, double to, double strike)
+    {
+        int x0 = track.X, y0 = RodEye.Region(track).Y; Func<double, int> at = p => x0 + (int)Math.Round(p * track.Width); Action<int, int, int, int, int, int, int> box = (x, y, w, h, r, g, b) => { using (Brush q = new SolidBrush(Color.FromArgb(r, g, b))) c.FillRectangle(q, x, y, w, h); };
+        box(0, 0, 898, 640, 140, 106, 104); box(x0, y0 + 84, track.Width, 42, 0, 0, 1); box(x0, y0 + 85, track.Width, 3, 72, 76, 80); box(x0, y0 + 115, track.Width, 7, 125, 135, 143);
+        foreach (int tick in new int[] { 66, 132, 213, 680 }) box(x0 + tick, y0 + 85, 4, 36, 130, 140, 150);
+        box(at(from), y0 + 86, at(to) - at(from), 24, 95, 110, 124); box(at(from), y0 + 110, at(to) - at(from), 13, 60, 68, 76);
+        box(at(fish) - 5, y0 + 60, 11, 26, 177, 195, 214); box(at(fish) - 3, y0 + 86, 7, 68, 160, 176, 190);
+        if (wide > 0)
+        {
+            int m = at(spot), h = (int)(wide / 2); foreach (int side in new int[] { -1, 1 }) { int x = m + side * h; box(x - 1, y0 + 78, 3, 20, 254, 254, 254); box(x - 1, y0 + 112, 3, 20, 254, 254, 254); foreach (int y in new int[] { 78, 129 }) box(side < 0 ? x : x - 12, y0 + y, 13, 3, 254, 254, 254); }
+            if (strike - t <= 0.25 && t <= strike) { box(m - 23, y0 + 82, 46, 30, 168, 188, 207); box(m - 23, y0 + 112, 46, 15, 106, 119, 136); }
+            c.FillPolygon(Brushes.Black, new Point[] { new Point(m, y0 + 84), new Point(m + 20, y0 + 104), new Point(m, y0 + 124), new Point(m - 20, y0 + 104) });
+        }
+        double away = Math.Max(0, strike - t); if (away < 0.25) using (Brush q = new SolidBrush(Color.FromArgb(14, 14, 16))) c.FillEllipse(q, at(spot) - 31, (int)(y0 + 104 - 31 - 26 - away * 1500), 62, 62);
     }
 }
 // Tranquility Rod: no bar at all, but notes falling down four lanes (D F J K) onto rings.

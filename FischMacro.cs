@@ -18,7 +18,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Coconet")]
-[assembly: AssemblyVersion("2.1.1.0")]
+[assembly: AssemblyVersion("2.1.2.0")]
 
 static class Native
 {
@@ -1879,7 +1879,7 @@ partial class Worker
                 if (!WatchOnly && !calm) Mouse((int)((Now - openAt) / 4) % 2 == 0);
             }
 
-            if (hint && !(own && Game.Blushes) && Red(f, Fill)) { if (age < 1.2) redSeen++; redAt = Now; }
+            if (hint && !(own && Game.Blushes) && !(Game is Riposte) && Red(f, Fill)) { if (age < 1.2) redSeen++; redAt = Now; }
             double shaky = Game == null ? 0 : Game.Shaky;
             if (Now - hintAt > 0.6 + shaky || Now - hintAt > (plain ? 0.08 : 0.35) + shaky && !s.Fish)
             {
@@ -2357,7 +2357,7 @@ static class SelfTest
         Application.EnableVisualStyles();
         MainForm m = new MainForm(); m.ShowInTaskbar = false; m.Show(); MainForm.Pump(700); m.Save(Path.Combine(dir, "ui.png")); m.Close();
         bool same = Worker.Continued(0.73, 0.7) && Worker.Continued(0.99, 0.3), fresh = !Worker.Continued(0.2, 0.7) && !Worker.Continued(0.35, 1.5) && !Worker.Continued(0.8, 3);
-        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once"); pass &= SpearTest.Run(log);
+        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once"); pass &= SpearTest.Run(log); pass &= RiposteTest.Run(log);
         log.AppendLine(pass ? "ALL PASSED" : "SOME FAILED");
         File.WriteAllText(Path.Combine(dir, "selftest.txt"), log.ToString());
         return pass ? 0 : 1;
