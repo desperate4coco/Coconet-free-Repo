@@ -18,7 +18,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Coconet")]
-[assembly: AssemblyVersion("2.1.2.0")]
+[assembly: AssemblyVersion("2.1.3.0")]
 
 static class Native
 {
@@ -1831,7 +1831,7 @@ partial class Worker
             double age = Now - openAt;
             Seen s = new Seen();
             if (age < 0.25) { Thread.Sleep(1); continue; } // still sliding into place
-            if (Game != null && Game.Blushes && !Game.Own) { double a, b; Game.Bar(f, out a, out b); } // it may still turn out to know this panel by itself
+            if (Game != null && Game.Blushes && !Game.Own) { double a, b; Game.Bar(f, out a, out b); } if (Game is Slasher && !Game.Own) { double a; Game.Fish(f, out a); } // it may still turn out to know this panel by itself
             bool own = Game != null && Game.Own;
             if (!own && eye.Learned == 0 && plain && goodEyeRod == Rod && eye.Resume(f, goodEye)) resumed = resumedOnce = true;
             if (!own && eye.Learned < 10 && age < 1.5) { eye.Learn(f); Thread.Sleep(1); continue; }
@@ -2357,7 +2357,7 @@ static class SelfTest
         Application.EnableVisualStyles();
         MainForm m = new MainForm(); m.ShowInTaskbar = false; m.Show(); MainForm.Pump(700); m.Save(Path.Combine(dir, "ui.png")); m.Close();
         bool same = Worker.Continued(0.73, 0.7) && Worker.Continued(0.99, 0.3), fresh = !Worker.Continued(0.2, 0.7) && !Worker.Continued(0.35, 1.5) && !Worker.Continued(0.8, 3);
-        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once"); pass &= SpearTest.Run(log); pass &= RiposteTest.Run(log);
+        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once"); pass &= SpearTest.Run(log); pass &= RiposteTest.Run(log); pass &= SlasherTest.Run(log);
         log.AppendLine(pass ? "ALL PASSED" : "SOME FAILED");
         File.WriteAllText(Path.Combine(dir, "selftest.txt"), log.ToString());
         return pass ? 0 : 1;

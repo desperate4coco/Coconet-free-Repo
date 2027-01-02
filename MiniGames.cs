@@ -40,7 +40,7 @@ class View
 static class RodName
 {
     public const string Banned = "Stellarwave Melody";
-    static readonly string[] Special = { "Black Fairy", "Lullaby", "Requiem", "Dreambreaker", "Tranquility Rod", "Pinion's Aria", "Meteoric Rod", "Apollo's Sunshot", "Noiseform", "Verdant Oath", "Rod of the Singularity", "Bellona's Waraxe", "Oppressor" };
+    static readonly string[] Special = { "Black Fairy", "Lullaby", "Requiem", "Dreambreaker", "Tranquility Rod", "Pinion's Aria", "Meteoric Rod", "Apollo's Sunshot", "Noiseform", "Verdant Oath", "Rod of the Singularity", "Bellona's Waraxe", "Oppressor", "Fabulous Rod" };
     static Windows.Media.Ocr.OcrEngine engine; static readonly object gate = new object();
     public static string Error = "";
 
@@ -281,6 +281,7 @@ abstract class MiniGame
             case "Noiseform": return new Beams();
             case "Meteoric Rod": return new Meteors();
             case "Oppressor": return new Riposte();
+            case "Fabulous Rod": return new Slasher();
         }
         return null;
     }
@@ -1253,7 +1254,133 @@ class Riposte : MiniGame
         Strike = t0 + Math.Max(0, left); Mark = Math.Max(0.02, Math.Min(0.98, (x0 + vx * left - v.Track.X) / v.Track.Width));
     }
 }
-// Draws an Oppressor reel the way it looks in the game and plays one orb on it, for the self-test.
+// Fabulous Rod: every third slash makes the bar jump to nearly twice its width, and then it shrinks back over three seconds.
+// Lit, the bar is white to purple; with the fish off it, it is a dark brown, green or red, hardly brighter than the track.
+class Slasher : MiniGame
+{
+    double mid = 0.5, wide, usual, fish = 0.5; int lost, unseen; bool known; public double Score;
+    // Reads the reel by itself as soon as it has seen this rod's own pink marker; in other colors the usual reader goes on.
+    public override bool Own { get { return known; } }
+    public override double Shaky { get { return 0.15; } } // a slash can lie across the marker
+
+    // The marker is one solid pink from above the track to below it.
+    static readonly int[] Marks = { 78, 80, 83, 86, 92, 98, 104, 110, 116, 122, 127, 130, 133 };
+    static bool Pink(int p) { int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255; return Math.Abs(r - 231) < 13 && Math.Abs(g - 192) < 12 && Math.Abs(b - 208) < 16; }
+    public override bool Fish(Frame f, out double at)
+    {
+        double k = f.W / 778.0, sum = 0; int best = 0, n = 0, w = f.W; int[] hits = new int[w]; at = fish;
+        foreach (int m in Marks) { int y = (int)Math.Round(m * k); if (y < f.H) for (int x = 0; x < w; x++) if (Pink(f.Px[y * w + x])) hits[x]++; }
+        for (int x = 0; x < w; x++) { bool near = unseen < 12 && Math.Abs(x / (double)w - fish) < 0.06; if (hits[x] >= (near ? 4 : 9) && hits[x] + (near ? 3 : 0) > best) { best = hits[x] + (near ? 3 : 0); at = x; } }
+        if (best == 0) { unseen++; at = fish; return false; }
+        int c = (int)at, least = Math.Max(3, hits[c] / 2); for (int x = Math.Max(0, c - (int)(9 * k)); x <= Math.Min(w - 1, c + (int)(9 * k)); x++) if (hits[x] >= least) { sum += x; n++; }
+        at = (sum / n + 0.5) / w; fish = at; unseen = 0; if (hits[c] >= 9) known = true; return true;
+    }
+
+    // A reel opens with the marker in the middle of a lit bar that sits in the middle of the track.
+    public override bool Opens(Frame f)
+    {
+        double x, l, r; Slasher g = new Slasher(); if (!g.Fish(f, out x) || !g.known || Math.Abs(x - 0.5) > 0.012 || !g.Bar(f, out l, out r)) return false;
+        return g.Score > 1.2 && Math.Abs((l + r) / 2 - 0.5) < 0.012 && Progress(f) >= 0;
+    }
+
+    // Pink to pale blue as far as it is full, nearly black from there on.
+    public override double Progress(Frame f)
+    {
+        double k = f.W / 778.0; int a = (int)Math.Round(182 * k), b = (int)Math.Round(596 * k), end = a, bad = 0, n = 0; int[] rows = { (int)Math.Round(163 * k), Math.Min(f.H - 1, (int)Math.Round(165 * k)) };
+        Func<int, bool> full = x => { foreach (int y in rows) { int p = f.Px[y * f.W + x]; if (((p >> 16) & 255) < 165 || (p & 255) < 90) return false; } return true; };
+        for (int x = a; x < b; x++) if (full(x)) end = x + 1;
+        for (int x = a; x < b; x += 2) { n++; if (x < end ? !full(x) : View.Lum(f.Px[rows[0] * f.W + x]) > 135) bad++; }
+        return bad > n * 0.15 ? -1 : (end - a) / (double)(b - a);
+    }
+    public Slasher() { Doing = "following the bar as it stretches"; }
+
+    // How much column x steps up in brightness or warmth to one side, in nearly every row of the bar, so that scenery does not count.
+    static double Step(Frame f, int x, int side, int[] rows, double k)
+    {
+        int near = Math.Max(1, (int)Math.Round(k)), n = Math.Max(1, (int)Math.Round(3 * k)); double[] light = new double[rows.Length], warm = new double[rows.Length];
+        for (int i = 0; i < rows.Length; i++)
+        {
+            double l = 0, h = 0; int o = rows[i] * f.W;
+            for (int j = near; j < near + n; j++)
+            {
+                int a = x + side * j, b = x - side * j; if (a < 0 || b < 0 || a >= f.W || b >= f.W) return 0; int p = f.Px[o + a], q = f.Px[o + b];
+                l += View.Lum(p) - View.Lum(q); h += ((p >> 16) & 255) - (p & 255) - ((q >> 16) & 255) + (q & 255);
+            }
+            light[i] = l / n; warm[i] = h / n;
+        }
+        Array.Sort(light); Array.Sort(warm); int low = rows.Length / 4; return Math.Max(Math.Min(3, light[low] / 30), Math.Min(3, warm[low] / 7));
+    }
+    static double[] Color(Frame f, int x, int[] rows, double k)
+    {
+        double[] c = new double[3]; int n = 0;
+        for (int j = -(int)k; j <= (int)k; j++) { int a = x + j; if (a < 0 || a >= f.W) continue; foreach (int y in rows) { int p = f.Px[y * f.W + a]; c[0] += (p >> 16) & 255; c[1] += (p >> 8) & 255; c[2] += p & 255; n++; } }
+        for (int i = 0; i < 3; i++) c[i] /= Math.Max(1, n); return c;
+    }
+    static double Gap(double[] a, double[] b) { return Math.Abs(a[0] - b[0]) + Math.Abs(a[1] - b[1]) + Math.Abs(a[2] - b[2]); }
+
+    public override bool Bar(Frame f, out double left, out double right)
+    {
+        left = right = 0; if (!known) return false;
+        double k = f.W / 778.0; int w = f.W; int[] rows = new int[11]; for (int i = 0; i < 11; i++) rows[i] = (int)Math.Round((92 + 3 * i) * k); double[] ls = new double[w], rs = new double[w];
+        System.Threading.Tasks.Parallel.For(0, w, x => { ls[x] = Step(f, x, 1, rows, k); rs[x] = Step(f, x, -1, rows, k); });
+        List<int> a = Peaks(ls, k), b = Peaks(rs, k); int inset = (int)Math.Round(5 * k), wall = (int)Math.Round(7 * k); double best = 0, from = 0, to = 0;
+        double least = usual > 0 ? usual * 0.93 : 0.12, most = usual > 0 ? Math.Min(0.9, usual * 2.1) : 0.7; a.Add(-1); b.Add(w);
+        foreach (int l in a) foreach (int r in b)
+            {
+                double size = (r - l) / (double)w; if (l < 0 && r >= w || size < least || size > most) continue;
+                double[] cl = Color(f, l < 0 ? inset : l + inset, rows, k), cr = Color(f, r >= w ? w - 1 - inset : r - inset, rows, k); double odd = Gap(cl, cr); if (odd > 60) continue; // the same bar at both ends
+                double s = Math.Min(l < 0 ? 0.8 : ls[l], r >= w ? 0.8 : rs[r]) - odd / 60;
+                s -= Math.Min(1, Math.Abs((l + r) / 2.0 / w - mid) * 4 / (1 + lost)); if (wide > 0) s -= Math.Min(0.6, Math.Abs(size - wide) * 2);
+                if (s > best) { best = s; from = Math.Max(0, l); to = Math.Min(w, r); }
+            }
+        if (best < 0.15 && wide > 0) // only one end to be seen: the other is under the fish, a slash or a companion's bite
+            foreach (int side in new int[] { 1, -1 }) foreach (int x in side == 1 ? a : b)
+                {
+                    if (x < 0 || x >= w) continue; double l = side == 1 ? x : x - wide * w, r = l + wide * w; if (l < -wall || r > w + wall) continue;
+                    double s = 0.5 * (side == 1 ? ls[x] : rs[x]) - Math.Abs((l + r) / 2 / w - mid) * 8 / (1 + lost); if (s > Math.Max(best, 0.15)) { best = s; from = Math.Max(0, l); to = Math.Min(w, r); }
+                }
+        Score = best; if (best < 0.15) { lost++; return false; }
+        left = from / w; right = to / w; mid = (left + right) / 2; wide = right - left; if (usual == 0) usual = wide; lost = 0; return true;
+    }
+    static List<int> Peaks(double[] s, double k)
+    {
+        List<int> to = new List<int>(); int n = Math.Max(2, (int)Math.Round(4 * k));
+        for (int x = n; x < s.Length - n; x++) { if (s[x] < 0.6) continue; bool top = true; for (int j = -n; j <= n && top; j++) if (s[x + j] > s[x] || j < 0 && s[x + j] == s[x]) top = false; if (top) { int e = x; while (e + 1 < s.Length && s[e + 1] == s[x]) e++; to.Add((x + e) / 2); } }
+        return to;
+    }
+}
+// Draws a Fabulous Rod reel with pale scenery behind its text, in which the bar stretches and goes dark, for the self-test.
+static class SlasherTest
+{
+    public static bool Run(System.Text.StringBuilder log)
+    {
+        Slasher g = new Slasher(); bool opens = false; int good = 0, n = 0;
+        for (double t = 0; t < 6; t += 1 / 20.0)
+        {
+            double wide = 0.324 + (t < 1.5 ? 0 : 0.245 * Math.Max(0, 1 - (t - 1.5) / 3)), mid = t < 1 ? 0.5 : 0.5 + 0.25 * Math.Sin((t - 1) * 1.7), fish = t < 1 ? 0.5 : 0.5 + 0.2 * Math.Sin((t - 1) * 2.3), fill = 0.1 + t * 0.12;
+            mid = Math.Max(wide / 2, Math.Min(1 - wide / 2, mid)); bool lit = Math.Abs(fish - mid) < wide / 2 && !(t > 2 && t < 3.2); double l, r, x;
+            using (Bitmap b = new Bitmap(RodEye.BaseW, RodEye.BaseH, PixelFormat.Format32bppRgb))
+            {
+                using (Graphics c = Graphics.FromImage(b)) Paint(c, mid, wide, fish, fill, lit, t);
+                Frame f = Frame.FromBitmap(b); if (t < 0.02) opens = new Slasher().Opens(f);
+                n++; if (g.Fish(f, out x) && Math.Abs(x - fish) < 0.006 && g.Bar(f, out l, out r) && Math.Abs(l - (mid - wide / 2)) < 0.01 && Math.Abs(r - (mid + wide / 2)) < 0.01 && Math.Abs(g.Progress(f) - fill) < 0.02) good++;
+            }
+        }
+        bool none; using (Bitmap b = new Bitmap(RodEye.BaseW, RodEye.BaseH, PixelFormat.Format32bppRgb)) { using (Graphics c = Graphics.FromImage(b)) c.Clear(Color.FromArgb(235, 240, 246)); none = !new Slasher().Opens(Frame.FromBitmap(b)); }
+        bool ok = good >= n * 0.96 && opens && none && g.Own;
+        log.AppendLine((ok ? "PASS" : "FAIL") + " Fabulous Rod: follows the stretching bar in " + good + " of " + n + " pictures" + (opens ? "" : ", does not notice the reel") + (none ? "" : ", sees a reel in plain scenery")); return ok;
+    }
+    static void Paint(Graphics c, double mid, double wide, double fish, double fill, bool lit, double t)
+    {
+        int w = RodEye.BaseW; Func<double, int> at = p => (int)Math.Round(p * w); Action<int, int, int, int, Color> box = (x, y, a, h, q) => { using (Brush b = new SolidBrush(q)) c.FillRectangle(b, x, y, a, h); };
+        c.Clear(Color.FromArgb(132, 143, 160)); box(290, 0, 90, 60, Color.FromArgb(235, 250, 255)); for (int i = 0; i < 40; i++) box(i * 53 % w, 70 + i * 17 % 90, 9, 7, Color.FromArgb(118, 128, 146));
+        int glow = t > 1.5 && t < 4 ? 30 : 0; box(0, 91, w, 32, Color.FromArgb(64 + glow, 63 + glow / 2, 69 + glow)); int l = at(mid - wide / 2), r = at(mid + wide / 2);
+        box(l, 88, r - l, 20, lit ? Color.FromArgb(246, 228, 247) : Color.FromArgb(88, 68, 62)); box(l, 108, r - l, 20, lit ? Color.FromArgb(233, 243, 250) : Color.FromArgb(84, 66, 60));
+        box(r - 52, 106, 24, 4, Color.FromArgb(166, 150, 163)); int m = at(fish); box(m - 5, 74, 10, 64, Color.FromArgb(231, 192, 209));
+        int a0 = 182, z = 596, end = a0 + (int)Math.Round(fill * (z - a0)); box(a0, 161, end - a0, 5, Color.FromArgb(235, 213, 240)); box(end, 161, z - end, 5, Color.FromArgb(62, 62, 67));
+        if ((int)(t * 20) % 9 == 4) using (Pen p = new Pen(Color.FromArgb(215, 200, 250), 3)) c.DrawLine(p, m - 45, 122, m + 45, 96);
+    }
+}// Draws an Oppressor reel the way it looks in the game and plays one orb on it, for the self-test.
 static class RiposteTest
 {
     public static bool Run(System.Text.StringBuilder log)
