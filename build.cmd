@@ -7,4 +7,4 @@ set WM=%WINDIR%\System32\WinMetadata
  /r:"%WM%\Windows.Media.winmd" /r:"%WM%\Windows.Graphics.winmd" /r:"%WM%\Windows.Foundation.winmd" /r:"%WM%\Windows.Storage.winmd" /r:"%WM%\Windows.Globalization.winmd" ^
  /r:"%FX%\System.Runtime.WindowsRuntime.dll" /r:"%FX%\System.Runtime.dll" /r:"%FX%\System.Runtime.InteropServices.WindowsRuntime.dll" /r:"%FX%\System.IO.Compression.dll" ^
  /r:"%FX%\WPF\PresentationFramework.dll" /r:"%FX%\WPF\PresentationCore.dll" /r:"%FX%\WPF\WindowsBase.dll" /r:"%FX%\WPF\UIAutomationTypes.dll" /r:"%FX%\System.Xaml.dll" ^
- FischMacro.cs MiniGames.cs Look.cs Window.cs Shop.cs Update.cs Harpoon.cs Spear.cs Fish.cs Setup.cs
+ FischMacro.cs MiniGames.cs Rods.cs Look.cs Window.cs Shop.cs Update.cs Harpoon.cs Spear.cs Fish.cs Setup.cs

@@ -19,6 +19,7 @@ class Wish
     public double MinGap;        // shortest time between a press and a release, 0 for no limit
     public double Reward;        // how much a well-timed click is worth to the planner
     public bool Notes;           // notes can fall at any moment: wait for them near the middle
+    public double Second = -1;   // where a second fish is that should be on the bar as well, or less than 0
     public bool Limited { get { return Press != null || Beats != null || MinGap > 0; } }
 }
 
@@ -40,7 +41,7 @@ class View
 static class RodName
 {
     public const string Banned = "Stellarwave Melody";
-    static readonly string[] Special = { "Black Fairy", "Lullaby", "Requiem", "Dreambreaker", "Tranquility Rod", "Pinion's Aria", "Meteoric Rod", "Apollo's Sunshot", "Noiseform", "Verdant Oath", "Rod of the Singularity", "Bellona's Waraxe", "Oppressor", "Fabulous Rod" };
+    static readonly string[] Special = { "Black Fairy", "Lullaby", "Requiem", "Dreambreaker", "Tranquility Rod", "Pinion's Aria", "Meteoric Rod", "Apollo's Sunshot", "Noiseform", "Verdant Oath", "Rod of the Singularity", "Bellona's Waraxe", "Oppressor", "Fabulous Rod", "Darkheart", "Wingripper", Fork.Rod, "Luminescent Oath", "Ruinous Oath", "Nico's Yarncaster" };
     static Windows.Media.Ocr.OcrEngine engine; static readonly object gate = new object();
     public static string Error = "";
 
@@ -73,7 +74,8 @@ static class RodName
     public static int Wrong(string text, string name) { return Off(text, name); } // in thirds of a letter
     public static bool Near(string text, string name) { return Off(text, name) <= Math.Max(3, Letters(name).Length / 2); } // one wrong letter in six, or more letters that just look alike
     public static bool IsBanned(string text) { return Off(text, "Stellarwave") <= 9 || Off(text, "Stellarwave Melody") <= 15; }
-    public static string Match(string text) { foreach (string s in Special) if (Off(text, s) <= (s.Length > 9 ? 5 : 4) && !(s == "Requiem" && Off(text, "Equipment") <= 8)) return s; return ""; } // the Equipment Bag nearly spells Requiem
+    static readonly System.Text.RegularExpressions.Regex Dotted = new System.Text.RegularExpressions.Regex(@"(?<![A-Za-z])[DO0][., ]{0,2}R[., ]{0,2}E[., ]{0,2}[DO0](?![A-Za-z])"); // too short a name to allow for a wrong letter
+    public static string Match(string text) { if (Dotted.IsMatch(text)) return "D.R.E.D."; foreach (string s in Special) if (Off(text, s) <= (s.Length > 9 ? 5 : 4) && !(s == "Requiem" && Off(text, "Equipment") <= 8)) return s; return ""; } // the Equipment Bag nearly spells Requiem
 
     // The game is in English. On a PC in another language the reader for that one may not know these letters, so take the best one there is.
     static Windows.Media.Ocr.OcrEngine Reader()
@@ -262,6 +264,7 @@ abstract class MiniGame
     public virtual bool Opens(Frame reel) { return false; } // a panel without the usual text, recognized by its own look
     public virtual bool Blushes { get { return false; } } // turns red for other reasons than a snapped line
     public virtual bool Flips(double fill) { return false; } // holding moves the bar left instead of right
+    public virtual bool Resets { get { return false; } } // its progress can really fall a long way at once
     public virtual bool Shoves { get { return false; } } // the whole panel gets pushed aside at times
     public virtual bool Falls { get { return false; } }  // what it watches moves across the screen, not with the panel
     public virtual double Shaky { get { return 0; } } // seconds the panel may be unreadable without the reel being over
@@ -284,6 +287,11 @@ abstract class MiniGame
             case "Meteoric Rod": return new Meteors();
             case "Oppressor": return new Riposte();
             case "Fabulous Rod": return new Slasher();
+            case "Darkheart": return new Dark();
+            case "Wingripper": return new Bat();
+            case "Luminescent Oath": case "Ruinous Oath": return new Lumen();
+            case "Nico's Yarncaster": return new Purr();
+            case "D.R.E.D.": return new Truck();
         }
         return null;
     }

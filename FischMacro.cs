@@ -18,7 +18,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Coconet")]
-[assembly: AssemblyVersion("2.1.4.0")]
+[assembly: AssemblyVersion("2.1.5.0")]
 
 static class Native
 {
@@ -966,6 +966,15 @@ class ReelBrain
         return Math.Max(0, Math.Min(1, p));
     }
 
+    double second, vSecond, prevSecond, secondAt = -1; bool two;
+    static double Out(double off, double half) { double q = off / half; return q < 0.85 ? 0 : q < 1.1 ? (q - 0.85) / 0.25 : 1; }
+    // With two fish: both on the bar counts double, one is still better than none. Too far apart for the bar, the nearer one is enough.
+    double Pair(double p, double a, double b)
+    {
+        double o1 = Out(Math.Abs(a - p), half), o2 = Out(Math.Abs(b - p), half), goal = Math.Abs(a - b) < 1.9 * half ? (a + b) / 2 : Math.Abs(a - p) < Math.Abs(b - p) ? a : b;
+        return o1 * o2 + 0.5 * (o1 + o2 - 2 * o1 * o2) + Center * 4 * Math.Abs(Math.Max(half, Math.Min(1 - half, goal)) - p);
+    }
+
     bool pressed; double edgeAt = -9; // the button itself, for rods where the clicks matter too
 
     // flip: holding moves the bar left. wish: what the rod's mini game asks for.
@@ -1018,6 +1027,16 @@ class ReelBrain
                     for (int i = 0; i < Slows.Length; i++) g[i + 1] = Drift(fish, vFish, Slows[i], 0.2);
                     guesses.Enqueue(g);
                 }
+            }
+        }
+        two = wish != null && wish.Second >= 0;
+        if (two) // the second fish is followed the same way
+        {
+            double since2 = Math.Max(0.004, seenAt - secondAt); if (secondAt < 0 || since2 > 0.5) { second = prevSecond = wish.Second; vSecond = 0; secondAt = seenAt; }
+            else if (wish.Second != prevSecond || since2 > 0.1)
+            {
+                double next = Drift(second, vSecond, Slow, since2), miss = wish.Second - next; vSecond *= Math.Exp(-Slow * since2); second = next + 0.7 * miss;
+                if (Math.Abs(miss) > 0.0025) vSecond += 0.7 * ((wish.Second - prevSecond) / since2 - vSecond); else vSecond += 0.2 * miss / since2; prevSecond = wish.Second; secondAt = seenAt;
             }
         }
         lastT = seenAt; if (!same) { freshT = seenAt; wasL = s.BarL; wasR = s.BarR; }
@@ -1216,8 +1235,8 @@ class ReelBrain
         if (wish != null && wish.Targets.Count == 0) wish = null;
         if (wish != null) foreach (double[] g in wish.Targets) far = Math.Max(far, Math.Min(1.3, g[0] - land + 0.1));
         int steps = (int)(far / step);
-        double[] path = new double[steps], weight = new double[steps];
-        for (int i = 0; i < steps; i++) { path[i] = Drift(fish, vFish, slow, ahead + (i + 1) * step); weight[i] = Math.Exp(-(i + 1) * step / Fade); }
+        double[] path = new double[steps], weight = new double[steps], path2 = new double[steps];
+        for (int i = 0; i < steps; i++) { path[i] = Drift(fish, vFish, slow, ahead + (i + 1) * step); weight[i] = Math.Exp(-(i + 1) * step / Fade); if (two) path2[i] = Drift(second, vSecond, slow, ahead + (i + 1) * step); }
         double best = double.MaxValue; bool hold = false;
         for (int sign = -1; sign <= 1; sign += 2)
             foreach (double t1 in First)
@@ -1230,7 +1249,7 @@ class ReelBrain
                         p += u * step + a * step * step / 2; u += a * step;
                         if (p < half) { p = half; if (u < 0) u = 0; } else if (p > 1 - half) { p = 1 - half; if (u > 0) u = 0; }
                         double goal = Math.Max(half, Math.Min(1 - half, path[i])), off = Math.Abs(goal - p), q = off / half;
-                        cost += weight[i] * (Center * off * 10 + (q < 0.85 ? 0 : q < 1.15 ? (q - 0.85) / 0.3 : 1));
+                        cost += weight[i] * (two ? Pair(p, path[i], path2[i]) : Center * off * 10 + (q < 0.85 ? 0 : q < 1.15 ? (q - 0.85) / 0.3 : 1));
                         if (wish != null) cost += Wanted(wish, land + t + step, step, p);
                     }
                     if (cost < best) { best = cost; hold = sign > 0; }
@@ -1661,7 +1680,7 @@ partial class Worker
         string state = "cast"; double nearlyAt = 0, fishAt = 0, since = 0, lastShake = 0, fillAt = 0, began = Now, openAt = 0, hintAt = 0, tick = Now;
         int shakes = 0, failedCasts = 0, extraHold = 0, tries = 0, equips = 0; double stuckAt = Now; bool sure = false; Point lastClick = Point.Empty;
         RodEye eye = null, scout = new RodEye(); ReelBrain brain = null; bool plain = true, lostSight = false, filled = false; // plain: the usual panel with its text
-        double lastFishX = 0.5, rodAt = -99, unread = -1, redAt = -9, fullAt = -99; int redSeen = 0; System.Threading.Tasks.Task<int> reading = null; double readAt = -99, artAt = -1, firstFish = -1, firstFill = -1; bool stirred = false; string kindNow = null, openerFor = ""; MiniGame opener = null;
+        double lastFishX = 0.5, rodAt = -99, unread = -1, redAt = -9, fullAt = -99; int redSeen = 0; System.Threading.Tasks.Task<int> reading = null; double readAt = -99, artAt = -1, firstFish = -1, firstFill = -1; bool stirred = false; string kindNow = null, openerFor = ""; MiniGame opener = null; System.Threading.Tasks.Task<List<Point>> asking = null; List<Point> spots = null; double askAt = 0; int picked = 0, slideY = -1;
         while (Running)
         {
             Rectangle game;
@@ -1722,6 +1741,12 @@ partial class Worker
             if (calm && Now - openAt > 4) hint = false;
             if (text) plain = true;
 
+            if (!WatchOnly && !passive && state == "cast" && !hint && special == Fork.Rod && tries >= 2)
+            {
+                // The line may have gone out unnoticed, and the question which fish to take is already up: no cast works until it is answered.
+                Mouse(false); Rectangle at = Fork.Area(game); List<Point> seen; using (Bitmap b = Frame.Shot(at)) seen = Fork.Find(b, game.Height);
+                if (seen.Count > 0) { state = "shake"; since = Now; shakes = tries = retries = equips = picked = 0; askAt = 0; lastClick = Point.Empty; continue; }
+            }
             if (!WatchOnly && state == "cast" && !hint && tries >= 3)
             {
                 // The cast seems stuck. The line may have gone out unnoticed, with a fish already on it: look for a reel for a moment.
@@ -1810,6 +1835,12 @@ partial class Worker
                     if (!Running) continue;
                     Reels++; failedCasts = 0; Wait(Cfg.RecastMs); state = "cast"; continue;
                 }
+                if (special == Fork.Rod)
+                {
+                    if (asking != null && asking.IsCompleted) { spots = asking.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? asking.Result : null; asking = null; if (spots == null || spots.Count == 0) { picked = 0; slideY = -1; } else if (picked == 0 && Math.Abs(spots[0].Y - slideY) > 3) { slideY = spots[0].Y; askAt = Now + 0.06; /* still sliding into place: the names cannot be told yet */ } else if (picked < 12) { since = Now; Status = "Choosing a fish"; Point p = spots[picked++ % spots.Count]; if (Press(p)) askAt = Now + 0.25; continue; } }
+                    if (asking == null && Now > askAt) { askAt = Now + 0.3; Rectangle g = game; asking = System.Threading.Tasks.Task.Factory.StartNew(() => { Rectangle at = Fork.Area(g); List<Point> found; using (Bitmap b = Frame.Shot(at)) found = Fork.Find(b, g.Height); for (int i = 0; i < found.Count; i++) found[i] = new Point(found[i].X + at.X, found[i].Y + at.Y); return found; }); }
+                    if (picked > 0) { Thread.Sleep(5); continue; } // no shaking while the question is open
+                }
                 double waited = Now - since;
                 if (waited > Cfg.BiteTimeoutSec || shakes == 0 && waited > (sure ? 10 : 5) && Cfg.ShakeMode == "Click")
                 {
@@ -1834,7 +1865,7 @@ partial class Worker
             double age = Now - openAt;
             Seen s = new Seen();
             if (age < 0.25) { Thread.Sleep(1); continue; } // still sliding into place
-            if (Game != null && Game.Blushes && !Game.Own) { double a, b; Game.Bar(f, out a, out b); } if (Game is Slasher && !Game.Own) { double a; Game.Fish(f, out a); } // it may still turn out to know this panel by itself
+            if (Game != null && Game.Blushes && !Game.Own) { double a, b; Game.Bar(f, out a, out b); } if ((Game is Slasher || Game is Dark || Game is Bat || Game is Truck || Game is Lumen || Game is Purr) && !Game.Own) { double a, b; Game.Fish(f, out a); if (!(Game is Slasher)) Game.Bar(f, out a, out b); } // it may still turn out to know this panel by itself
             bool own = Game != null && Game.Own;
             if (!own && eye.Learned == 0 && plain && goodEyeRod == Rod && eye.Resume(f, goodEye)) resumed = resumedOnce = true;
             if (!own && eye.Learned < 10 && age < 1.5) { eye.Learn(f); Thread.Sleep(1); continue; }
@@ -1844,7 +1875,7 @@ partial class Worker
                 if (!own) s = eye.Track(f, WatchOnly || resumed ? -1 : brain.Expect(seenAt, Steer)); if (s.Bar) resumed = false; if (!own && plain && (fresh || resumedOnce) && s.Fish && s.Bar && eye.FishCost < 8 && eye.FishRest > 20) { goodEye = eye; goodEyeRod = Rod; } double gl, gr; if (Game != null && Game.Bar(f, out gl, out gr)) { s.Bar = true; s.BarL = gl; s.BarR = gr; LastWidth = gr - gl; } if (Game != null && Game.Fish(f, out gl)) { s.Fish = true; s.FishX = gl; } Last = s; lostSight = !s.Fish;
                 double p = Game == null ? double.NaN : Game.Progress(f), gone = Now - fillAt; // one that moves faster than it ever really does is a misreading
                 if (double.IsNaN(p)) p = RodEye.Progress(f, !plain);
-                if (p >= 0 && hint && !(filled && (Fill > 0.85 && p < Fill - 0.25 || p < Fill - 0.1 - 0.6 * gone || p > Fill + 0.15 + 1.5 * gone)) && Moves(p, filled)) {
+                if (p >= 0 && hint && !(filled && (Fill > 0.85 && p < Fill - 0.25 && !(Game != null && Game.Resets && gone > 0.7) || p < Fill - 0.1 - 0.6 * gone || p > Fill + 0.15 + 1.5 * gone)) && Moves(p, filled)) {
                     if (!filled && Continued(p, openAt - endAt) && endKind != 0) { Reels--; if (endKind > 0) Caught--; else Lost--; endKind = 0; } // the last reel was only out of sight for a moment
                     Fill = p; fillAt = Now; filled = true; if (p > 0.95) fullAt = Now; goodNudge = nudge;
                 }
@@ -2360,7 +2391,7 @@ static class SelfTest
         Application.EnableVisualStyles();
         MainForm m = new MainForm(); m.ShowInTaskbar = false; m.Show(); MainForm.Pump(700); m.Save(Path.Combine(dir, "ui.png")); m.Close();
         bool same = Worker.Continued(0.73, 0.7) && Worker.Continued(0.99, 0.3), fresh = !Worker.Continued(0.2, 0.7) && !Worker.Continued(0.35, 1.5) && !Worker.Continued(0.8, 3);
-        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once"); pass &= SpearTest.Run(log); pass &= RiposteTest.Run(log); pass &= SlasherTest.Run(log); pass &= SetupTest.Run(log);
+        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once"); pass &= SpearTest.Run(log); pass &= RiposteTest.Run(log); pass &= SlasherTest.Run(log); pass &= RodsTest.Run(log); pass &= SetupTest.Run(log);
         log.AppendLine(pass ? "ALL PASSED" : "SOME FAILED");
         File.WriteAllText(Path.Combine(dir, "selftest.txt"), log.ToString());
         return pass ? 0 : 1;
