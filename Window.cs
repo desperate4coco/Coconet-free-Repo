@@ -177,7 +177,7 @@ class Group : StackPanel
     static StackPanel Words(string name, string about) { StackPanel s = new StackPanel(); s.VerticalAlignment = VerticalAlignment.Center; s.Margin = new Thickness(0, 0, 14, 0); s.Children.Add(Sea.Say(name, 14, Sea.Text, false)); if (about != "") { TextBlock t = Sea.Say(about, 12.5, Sea.Muted, false); t.Margin = new Thickness(0, 2, 0, 0); s.Children.Add(t); } return s; }
     public void Add(string name, string about, FrameworkElement c) { DockPanel d = new DockPanel(); d.MinHeight = 34; DockPanel.SetDock(c, Dock.Right); c.VerticalAlignment = VerticalAlignment.Center; if (AutomationProperties.GetName(c) == "") AutomationProperties.SetName(c, name); d.Children.Add(c); d.Children.Add(Words(name, about)); Put(d); }
     public void Wide(string name, string about, FrameworkElement c) { StackPanel s = new StackPanel(); if (name != "") { StackPanel n = Words(name, about); n.Margin = new Thickness(0, 0, 0, 10); s.Children.Add(n); } s.Children.Add(c); Put(s); }
-    public TextBlock Value(string name) { TextBlock t = Sea.Say("-", 14, Sea.Text, true); t.TextAlignment = TextAlignment.Right; t.MaxWidth = 230; Add(name, "", t); return t; }
+    public TextBlock Value(string name, string about = "") { TextBlock t = Sea.Say("-", 14, Sea.Text, true); t.TextAlignment = TextAlignment.Right; t.MaxWidth = 230; Add(name, about, t); return t; }
 }
 
 // Two choices with a slider under the chosen one.
@@ -218,13 +218,14 @@ class Step : Border
 class MainForm : Window
 {
     public new const string Title = "Coconet Free"; const string Kind = "Free";
-    static readonly string[] Titles = { "Fishing", "Casting", "Reeling", "Extras", "Settings" };
+    static readonly string[] Titles = { "Fishing", "Casting", "Reeling", "Extras", "Setup", "Settings" };
     static string Icon1(string name)
     {
         if (name == "Fishing") return "M3,18 C5,10 8,4 14,2 V11 M11.5,14 A2.5,2.5 0 1 1 16.5,14 A2.5,2.5 0 1 1 11.5,14 M5.6,11 L8.6,12.4";
         if (name == "Casting") return "M10,1.5 V5 M5,10 A5,5 0 1 1 15,10 A5,5 0 1 1 5,10 H15 M2,17 Q6,19.5 10,17.5 T18,17";
         if (name == "Reeling") return "M3.5,6.5 H16.5 A2.5,2.5 0 0 1 19,9 V11 A2.5,2.5 0 0 1 16.5,13.5 H3.5 A2.5,2.5 0 0 1 1,11 V9 A2.5,2.5 0 0 1 3.5,6.5 M7,6.5 V13.5 M13,6.5 V13.5 M10,3 V17";
         if (name == "Extras") return "M11.5,1.5 L4,11.5 H9.5 L8.5,18.5 L16,8.5 H10.5 Z";
+        if (name == "Setup") return "M1.5,4.5 L3,6 L6,2.5 M9,4.5 H18.5 M1.5,10.5 L3,12 L6,8.5 M9,10.5 H18.5 M1.5,16.5 L3,18 L6,14.5 M9,16.5 H18.5";
         return "M2,4 H10.5 M15.5,4 H18 M10.5,4 A2.5,2.5 0 1 1 15.5,4 A2.5,2.5 0 1 1 10.5,4 M2,10 H4 M9,10 H18 M4,10 A2.5,2.5 0 1 1 9,10 A2.5,2.5 0 1 1 4,10 M2,16 H10.5 M15.5,16 H18 M10.5,16 A2.5,2.5 0 1 1 15.5,16 A2.5,2.5 0 1 1 10.5,16";
     }
 
@@ -232,9 +233,10 @@ class MainForm : Window
     readonly Grid root = new Grid(), body = new Grid(), menu = new Grid(); readonly ColumnDefinition side = new ColumnDefinition(); readonly FrameworkElement[] pages = new FrameworkElement[Titles.Length]; readonly RadioButton[] nav = new RadioButton[Titles.Length]; readonly TextBlock[] navText = new TextBlock[Titles.Length];
     readonly TranslateTransform pill = new TranslateTransform(); readonly Border mark = new Border(); readonly StackPanel brand = new StackPanel(), brandText = new StackPanel(); readonly Scene scene = new Scene();
     readonly ToggleButton passive = new ToggleButton(); readonly Button start = new Button(), watch = new Button(), calib = new Button(), grow = new Button(); readonly TextBlock startText = Sea.Say("Start", 15, null, true), startKey = Sea.Say("", 12, null, true), calibText = Sea.Say("Calibrate", 13, Sea.Text, true);
-    readonly TextBlock phase = Sea.Say("", 30, Sea.Text, true), rod = Sea.Say("", 14, Sea.Of("#CFE3EE"), false), more = Sea.Say("", 13.5, Sea.Of("#CFE3EE"), false), trick = Sea.Say("", 13, Sea.Of("#08222A"), true), tally = Sea.Say("", 13, Sea.Muted, false); readonly Border trickBox = new Border(); TextBlock power;
+    readonly TextBlock phase = Sea.Say("", 30, Sea.Text, true), rod = Sea.Say("", 14, Sea.Of("#CFE3EE"), false), more = Sea.Say("", 13.5, Sea.Of("#CFE3EE"), false), trick = Sea.Say("", 13, Sea.Of("#08222A"), true), tally = Sea.Say("", 13, Sea.Muted, false); readonly Border trickBox = new Border(); TextBlock power, lockSaid, petSaid, keySaid; Button ready; WrapPanel actions; int prepared;
     readonly TextBlock[] stats = new TextBlock[4], statNames = new TextBlock[4]; readonly UniformGrid tiles = new UniformGrid(); readonly Grid fishing = new Grid(), buttons = new Grid(); readonly StackPanel over = new StackPanel();
     readonly Button[] keys = new Button[4]; int waiting = -1; readonly bool[] held = { true, true, true, true }; readonly DispatcherTimer timer = new DispatcherTimer(), listen = new DispatcherTimer(DispatcherPriority.Input);
+    double row = 46; // the height of one line in the menu
     string note = ""; bool calibrating, asking, small, busy; int hadCaught, hadLost, open; double moodUntil; Mood mood; Rect full = Rect.Empty, tiny = Rect.Empty;
     volatile Release newer; // found on the website, not shown yet
 
@@ -315,9 +317,9 @@ class MainForm : Window
     }
     void Two(Group g, string name, string about, string field, string a, string b) { FieldInfo f = typeof(Config).GetField(field); Pair p = new Pair(styles, new string[] { a, b }, (string)f.GetValue(cfg) == b ? 1 : 0); p.Changed += delegate { f.SetValue(cfg, p.Choice); }; g.Add(name, about, p); }
     ToggleButton Chip(string name, bool on) { ToggleButton b = new ToggleButton(); b.Style = (Style)styles["Chip"]; b.Content = name; b.IsChecked = on; return b; }
-    void One(Group g, string name, string about, string field, string[] choices)
+    WrapPanel One(Group g, string name, string about, string field, string[] choices)
     {
-        FieldInfo f = typeof(Config).GetField(field); WrapPanel w = new WrapPanel(); w.Margin = new Thickness(0, 0, 0, -7); foreach (string c in choices) { string me = c; ToggleButton b = Chip(c, (string)f.GetValue(cfg) == c); b.Click += delegate { f.SetValue(cfg, me); foreach (ToggleButton o in w.Children) o.IsChecked = o == b; }; w.Children.Add(b); } g.Wide(name, about, w);
+        FieldInfo f = typeof(Config).GetField(field); WrapPanel w = new WrapPanel(); w.Margin = new Thickness(0, 0, 0, -7); foreach (string c in choices) { string me = c; ToggleButton b = Chip(c, (string)f.GetValue(cfg) == c); b.Click += delegate { f.SetValue(cfg, me); foreach (ToggleButton o in w.Children) o.IsChecked = o == b; }; w.Children.Add(b); } g.Wide(name, about, w); return w;
     }
 
     void BuildSettings()
@@ -327,11 +329,15 @@ class MainForm : Window
         g = NewGroup(c, "Shake"); Two(g, "Mode", "Click finds the button and clicks it. Navigation just presses Enter.", "ShakeMode", "Click", "Navigation"); Num(g, "Pause between shakes", "", "ShakePauseMs", 0, 2000, 10, "ms", "");
         c = NewPage(2, "The bar, the rod and the areas on the screen."); g = NewGroup(c, "Reel"); Two(g, "Click delay", "Automatic measures how fast this PC is, so slow laptops steer well too.", "Delay", "Automatic", "Manual"); Num(g, "Delay", "Only for Manual", "InputDelayMs", 0, 300, 2, "ms", ""); Num(g, "Wait after a reel", "", "RecastMs", 0, 15000, 50, "ms", "");
         g = NewGroup(c, "Position"); Two(g, "Calibration", "Automatic fits most screens.", "Calibration", "Automatic", "Manual"); calib.Style = (Style)styles["Soft"]; calib.Height = 36; calib.Width = 190; calib.Content = calibText; calib.Click += delegate { Calibrate(); }; g.Add("Draw the areas", "Only for Manual", calib);
-        g = NewGroup(c, "Rod"); Num(g, "Hotbar slot", "", "RodSlot", 0, 9, 1, "", "off"); Num(g, "Take it out again after", "", "EquipSec", 2, 60, 1, "sec", ""); g = NewGroup(c, "Black Fairy and Oppressor"); One(g, "Action key", "The same key as the special action key in the game", "ActionKey", new string[] { "Shift", "Right click", "Ctrl", "Alt", "Space", "E", "F", "Q", "R" });
+        g = NewGroup(c, "Rod"); Num(g, "Hotbar slot", "", "RodSlot", 0, 9, 1, "", "off"); Num(g, "Take it out again after", "", "EquipSec", 2, 60, 1, "sec", ""); g = NewGroup(c, "Black Fairy and Oppressor"); actions = One(g, "Action key", "The same key as the special action key in the game", "ActionKey", new string[] { "Shift", "Right click", "Ctrl", "Alt", "Space", "E", "F", "Q", "R" });
 
         c = NewPage(3, "Harpoon guns, spears, and things it does between casts."); g = NewGroup(c, "Harpoon guns and spears"); One(g, "Use one instead of your rod", "Passive: you shoot the harpoon gun, it does the pulling. Active: it also looks for fish and shoots them, from where you stand. Spear: you throw the spear, it does the left and right clicking. Off: it fishes with your rod.", "Harpoon", new string[] { "Off", "Passive", "Active", "Spear" });
         g = NewGroup(c, "Sovereign rods"); power = g.Value("Rod power"); Flip(g, "Auto recharge", "Needs the Enchant Anywhere gamepass. At 50% power it uses up Enchant Relics without a mutation until the rod is full, so stock up first.", "Recharge");
         g = NewGroup(c, "In Coconet Plus"); foreach (string[] m in new string[][] { new string[] { "Auto totem", "Keeps the weather and events you pick going" }, new string[] { "Auto aquarium", "Feeds your fish every hour and five minutes" }, new string[] { "Auto appraise", "Appraises a fish until it has the mutation you want" }, new string[] { "Auto enchant", "Enchants your rod until it has the enchant you want" }, new string[] { "Hunt alerts", "A Discord message when a hunt starts" }, new string[] { "Quest alerts", "A Discord message when your quest is done" }, new string[] { "Estimated value", "Shows about how much your catches sell for" }, new string[] { "Discord reports", "A live panel with your catches in your own channel" } }) { TextBlock plus = Sea.Say("Plus", 13, Sea.Coral, true); g.Add(m[0], m[1], plus); }
+
+        c = NewPage(end - 1, "Check these three things in Fisch before you start."); g = NewGroup(c, "Before you start");
+        lockSaid = g.Value("1. Turn off Shift Lock", "It is in your Roblox settings."); petSaid = g.Value("2. Put away companions that move you", "Nico, Little Meg, Rudolph, Hail Husky, Him, or any other companion that tugs or rams you out of place."); keySaid = g.Value("3. Set your special action key to Shift", "It is in the game's settings. If you use another key, pick the same one here under Reeling, Action key.");
+        ready = Soft("Do it for me"); ready.Click += delegate { Prepare(); }; g.Add("All three at once", "Have Fisch open. It opens the menus, sets these and closes them again. Keep your hands off the mouse and keyboard until it is done, about half a minute.", ready);
 
         c = NewPage(end, "The app itself."); g = NewGroup(c, "General"); FlipNum(g, "Stop by itself", "After this much fishing time.", "AutoStop", "AutoStopMin", 1, 1440, 10, "min"); Flip(g, "Shrink while it runs", "A small window at the side, so it does not cover the game or the chat.", "Shrink");
         Flip(g, "Look for updates", "This is version " + Updater.Say(Updater.Now) + ".", "Updates");
@@ -345,7 +351,7 @@ class MainForm : Window
 
     void Open(int which)
     {
-        open = which; for (int i = 0; i < pages.Length; i++) pages[i].Visibility = i == which ? Visibility.Visible : Visibility.Collapsed; Sea.Go(pill, TranslateTransform.YProperty, double.NaN, which * 46, 260);
+        open = which; for (int i = 0; i < pages.Length; i++) pages[i].Visibility = i == which ? Visibility.Visible : Visibility.Collapsed; Sea.Go(pill, TranslateTransform.YProperty, double.NaN, which * row, 260);
         Sea.Go(pages[which], OpacityProperty, 0, 1, 220); Sea.Go((TranslateTransform)pages[which].RenderTransform, TranslateTransform.YProperty, 16, 0, 300);
     }
 
@@ -355,6 +361,8 @@ class MainForm : Window
         double w = ActualWidth > 0 ? ActualWidth : Width, h = ActualHeight > 0 ? ActualHeight : Height; bool was = small; small = w < 460 || h < 380; bool words = w >= 780;
         side.Width = new GridLength(small ? 0 : words ? 196 : 62); menu.Visibility = small ? Visibility.Collapsed : Visibility.Visible; brandText.Visibility = words ? Visibility.Visible : Visibility.Collapsed; brand.Margin = new Thickness(words ? 18 : 14, 18, 0, 20);
         for (int i = 0; i < nav.Length; i++) { navText[i].Visibility = words ? Visibility.Visible : Visibility.Collapsed; nav[i].Padding = new Thickness(words ? 14 : 11, 0, 0, 0); nav[i].ToolTip = words ? null : Titles[i]; }
+        double fit = Math.Max(28, Math.Min(46, Math.Floor((h - 96) / nav.Length))); // a low window gets a tighter menu, so the last page stays in reach
+        if (fit != row) { row = fit; mark.Height = row - 4; foreach (RadioButton r in nav) r.Height = row - 4; Sea.Go(pill, TranslateTransform.YProperty, double.NaN, open * row, 1); }
         if (small && open != 0) nav[0].IsChecked = true; scene.Small = small; tiles.Visibility = passive.Visibility = watch.Visibility = small ? Visibility.Collapsed : Visibility.Visible; tally.Visibility = small ? Visibility.Visible : Visibility.Collapsed; tiles.Columns = w - side.Width.Value < 560 ? 2 : 4; if (h < 480 && tiles.Columns == 2) tiles.Visibility = Visibility.Collapsed;
         fishing.Margin = small ? new Thickness(8, 36, 8, 8) : new Thickness(16, 42, 16, 16); scene.Margin = small ? new Thickness(0, 0, 0, 8) : new Thickness(0, 0, 0, 12); tiles.Margin = new Thickness(-5, 0, -5, 2); over.Margin = small ? new Thickness(14, 9, 14, 0) : new Thickness(26, 20, 26, 0); phase.FontSize = small ? 19 : 30; rod.FontSize = small ? 12.5 : 14; more.FontSize = small ? 12 : 13.5; more.MaxWidth = small ? Math.Max(120, w - 132) : 360; start.Height = small ? 36 : 46;
         AutomationProperties.SetName(grow, small ? "Make bigger" : "Maximize"); Topmost = small;
@@ -426,6 +434,17 @@ class MainForm : Window
         if (calibrating || asking) return; note = ""; if (worker.Running) { worker.Stop(); return; }
         SaveCfg(); worker.Start(watchOnly); Shrink();
     }
+    // Sets the game up for the macro. This window comes back with what was done.
+    void Prepare()
+    {
+        if (calibrating || asking) return; note = ""; if (worker.Running) { bool mine = worker.Preparing; worker.Stop(); if (mine) return; }
+        SaveCfg(); worker.Prepare();
+    }
+    void PreparedNow()
+    {
+        int now = worker.Prepared; if (now != prepared) { prepared = now; if (now == 2 && cfg.ActionKey != "Shift") { cfg.ActionKey = "Shift"; foreach (ToggleButton o in actions.Children) o.IsChecked = (string)o.Content == "Shift"; SaveCfg(); } if (now > 0) Activate(); }
+        Put(lockSaid, worker.LockSaid); Put(petSaid, worker.PetSaid); Put(keySaid, worker.KeySaid); string b = worker.Preparing ? "Stop" : "Do it for me"; if ((string)ready.Content != b) ready.Content = b;
+    }
     // Closes the app and opens it again. The new one waits until this one is gone.
     void Restart()
     {
@@ -465,7 +484,7 @@ class MainForm : Window
 
     void RefreshUi()
     {
-        bool on = worker.Running; double now = clock.Elapsed.TotalSeconds; MiniGame g = worker.Game; string say = worker.Status, why = "";
+        PreparedNow(); bool on = worker.Running; double now = clock.Elapsed.TotalSeconds; MiniGame g = worker.Game; string say = worker.Status, why = "";
         if (worker.Caught > hadCaught) { mood = Mood.Happy; moodUntil = now + 1.6; scene.Caught(); } else if (worker.Lost > hadLost) { mood = Mood.Sad; moodUntil = now + 1.6; }
         hadCaught = worker.Caught; hadLost = worker.Lost; if (now > moodUntil) mood = on ? Mood.Awake : Mood.Asleep; scene.Mood = mood; scene.Running = on; scene.Calm = worker.Meter.Taps > 58 || Environment.ProcessorCount <= 4 || RenderCapability.Tier >> 16 < 2;
         // "Stopped: reason" shows Stopped in large letters and the whole reason below it.

@@ -18,7 +18,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Coconet")]
-[assembly: AssemblyVersion("2.1.3.0")]
+[assembly: AssemblyVersion("2.1.4.0")]
 
 static class Native
 {
@@ -31,6 +31,9 @@ static class Native
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); // for "Do it for me" only
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
@@ -2357,7 +2360,7 @@ static class SelfTest
         Application.EnableVisualStyles();
         MainForm m = new MainForm(); m.ShowInTaskbar = false; m.Show(); MainForm.Pump(700); m.Save(Path.Combine(dir, "ui.png")); m.Close();
         bool same = Worker.Continued(0.73, 0.7) && Worker.Continued(0.99, 0.3), fresh = !Worker.Continued(0.2, 0.7) && !Worker.Continued(0.35, 1.5) && !Worker.Continued(0.8, 3);
-        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once"); pass &= SpearTest.Run(log); pass &= RiposteTest.Run(log); pass &= SlasherTest.Run(log);
+        pass &= same && fresh; log.AppendLine((same && fresh ? "PASS" : "FAIL") + " a reel that was out of sight for a moment counts once"); pass &= SpearTest.Run(log); pass &= RiposteTest.Run(log); pass &= SlasherTest.Run(log); pass &= SetupTest.Run(log);
         log.AppendLine(pass ? "ALL PASSED" : "SOME FAILED");
         File.WriteAllText(Path.Combine(dir, "selftest.txt"), log.ToString());
         return pass ? 0 : 1;

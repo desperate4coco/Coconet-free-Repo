@@ -11,6 +11,7 @@ Where to look:
 - When the app opens, it also opens the Coconet Discord invite in your browser. You can turn that off in Settings too.
 - Harpoon.cs plays the harpoon gun mini-game.
 - Spear.cs plays the spear mini-game.
+- Setup.cs is the "Do it for me" button on the Setup page.
 - The only file it saves by itself is settings.ini, next to the app.
 
 The code is here to read and to check. Please do not sell it or pass off changed copies as Coconet.

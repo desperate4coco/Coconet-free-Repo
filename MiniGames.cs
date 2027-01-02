@@ -70,6 +70,8 @@ static class RodName
         return best;
     }
 
+    public static int Wrong(string text, string name) { return Off(text, name); } // in thirds of a letter
+    public static bool Near(string text, string name) { return Off(text, name) <= Math.Max(3, Letters(name).Length / 2); } // one wrong letter in six, or more letters that just look alike
     public static bool IsBanned(string text) { return Off(text, "Stellarwave") <= 9 || Off(text, "Stellarwave Melody") <= 15; }
     public static string Match(string text) { foreach (string s in Special) if (Off(text, s) <= (s.Length > 9 ? 5 : 4) && !(s == "Requiem" && Off(text, "Equipment") <= 8)) return s; return ""; } // the Equipment Bag nearly spells Requiem
 
