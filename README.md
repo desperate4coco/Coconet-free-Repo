@@ -4,7 +4,7 @@ A small Windows app that fishes for you in Fisch. It casts, shakes and reels.
 
 This is the full source code of the free version, so you can check for yourself what it does.
 
-**Download the app:** https://coconet-app.netlify.app/
+**Download the app:** [Coconet-Free.zip](https://github.com/desperate4coco/Coconet-free-Repo/releases/latest/download/Coconet-Free.zip) (always the newest version)
 
 ## What it does
 
@@ -12,7 +12,7 @@ This is the full source code of the free version, so you can check for yourself 
 - Moves the mouse and presses keys, like you would
 - If you turn on Auto recharge: uses Enchant Relics from your inventory to refill a sovereign rod. It pastes the search text, so it uses the clipboard for a moment and then puts your text back
 - Saves your settings in `settings.ini`, next to the app
-- Looks on GitHub and on the Coconet website for a newer version, and asks before installing it. You can turn this off in Settings.
+- Looks on GitHub for a newer version, and asks before installing it. You can turn this off in Settings. It also still tries the old Coconet website, which is closed.
 
 ## What it doesn't do
 
@@ -40,6 +40,6 @@ It uses the compiler that comes with Windows, so there is nothing else to instal
 ## Good to know
 
 - Macros can be against a game's rules, and rules can change. Check the current rules first. You use Coconet at your own risk.
-- Coconet Plus is a separate paid version. It adds auto totem, auto aquarium, hunt alerts and reports to Discord, and that code is not included here.
+- Coconet Plus is a separate version that needs a code. You can ask for one on the [Discord](https://discord.gg/CJESbGhjYK). It adds auto totem, auto aquarium, hunt alerts and reports to Discord, and that code is not included here.
 - The code is here to read and check. Please don't sell it or pass off changed copies as Coconet.
 - Coconet is not made by, connected to or approved by Roblox or the makers of Fisch.
