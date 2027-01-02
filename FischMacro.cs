@@ -18,7 +18,7 @@ using System.Threading;
 using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Coconet")]
-[assembly: AssemblyVersion("2.1.5.0")]
+[assembly: AssemblyVersion("2.1.6.0")]
 
 static class Native
 {
@@ -1229,10 +1229,19 @@ class ReelBrain
         int at = top.Count; while (at > 0 && top[at - 1][0] > cost) at--; top.Insert(at, new double[] { cost, push, m1, m2, m3 }); if (top.Count > keep) top.RemoveAt(keep);
     }
 
+    // Where the middle of the bar should be to also cover a stretch beside the fish. The fish comes first: it always stays well on the bar.
+    public const double Reach = 0.5; // further out, a fish that darts the other way slips off
+    double Lean(Wish wish, double at) { return Lean(wish.LeanFrom, wish.LeanTo, at, half); }
+    public static double Lean(double from, double to, double at, double half)
+    {
+        double low = to - half, high = from + half, goal = low > high ? (from + to) / 2 : Math.Max(low, Math.Min(high, at));
+        goal = Math.Max(at - Reach * half, Math.Min(at + Reach * half, goal)); return Math.Max(half, Math.Min(1 - half, goal));
+    }
+
     bool Plan(double x, double v, double accel, double slow, double ahead, Wish wish, double land)
     {
         const double step = 0.0125; double far = Horizon;
-        if (wish != null && wish.Targets.Count == 0) wish = null;
+        bool lean = wish != null && wish.LeanFrom >= 0;
         if (wish != null) foreach (double[] g in wish.Targets) far = Math.Max(far, Math.Min(1.3, g[0] - land + 0.1));
         int steps = (int)(far / step);
         double[] path = new double[steps], weight = new double[steps], path2 = new double[steps];
@@ -1248,9 +1257,9 @@ class ReelBrain
                         double t = i * step, a = (t < t1 || t >= t1 + t2 ? sign : -sign) * accel;
                         p += u * step + a * step * step / 2; u += a * step;
                         if (p < half) { p = half; if (u < 0) u = 0; } else if (p > 1 - half) { p = 1 - half; if (u > 0) u = 0; }
-                        double goal = Math.Max(half, Math.Min(1 - half, path[i])), off = Math.Abs(goal - p), q = off / half;
-                        cost += weight[i] * (two ? Pair(p, path[i], path2[i]) : Center * off * 10 + (q < 0.85 ? 0 : q < 1.15 ? (q - 0.85) / 0.3 : 1));
-                        if (wish != null) cost += Wanted(wish, land + t + step, step, p);
+                        double goal = Math.Max(half, Math.Min(1 - half, path[i])), off = Math.Abs(goal - p), q = off / half, aim = lean ? Math.Abs(Lean(wish, path[i]) - p) : off;
+                        cost += weight[i] * (two ? Pair(p, path[i], path2[i]) : Center * aim * 10 + (q < 0.85 ? 0 : q < 1.15 ? (q - 0.85) / 0.3 : 1));
+                        if (wish != null && wish.Targets.Count > 0) cost += Wanted(wish, land + t + step, step, p);
                     }
                     if (cost < best) { best = cost; hold = sign > 0; }
                 }
@@ -1865,7 +1874,7 @@ partial class Worker
             double age = Now - openAt;
             Seen s = new Seen();
             if (age < 0.25) { Thread.Sleep(1); continue; } // still sliding into place
-            if (Game != null && Game.Blushes && !Game.Own) { double a, b; Game.Bar(f, out a, out b); } if ((Game is Slasher || Game is Dark || Game is Bat || Game is Truck || Game is Lumen || Game is Purr) && !Game.Own) { double a, b; Game.Fish(f, out a); if (!(Game is Slasher)) Game.Bar(f, out a, out b); } // it may still turn out to know this panel by itself
+            if (Game != null && Game.Blushes && !Game.Own) { double a, b; Game.Bar(f, out a, out b); } if ((Game is Slasher || Game is Dark || Game is Bat || Game is Truck || Game is Lumen || Game is Purr || Game is Volley) && !Game.Own) { double a, b; Game.Fish(f, out a); if (!(Game is Slasher)) Game.Bar(f, out a, out b); } // it may still turn out to know this panel by itself
             bool own = Game != null && Game.Own;
             if (!own && eye.Learned == 0 && plain && goodEyeRod == Rod && eye.Resume(f, goodEye)) resumed = resumedOnce = true;
             if (!own && eye.Learned < 10 && age < 1.5) { eye.Learn(f); Thread.Sleep(1); continue; }
@@ -1886,7 +1895,7 @@ partial class Worker
                     if (!s.Fish) { s.Fish = true; s.FishX = lastFishX; } // covered for a moment: it is most likely still there
                     if (Game != null)
                     {
-                        if (view != null) Game.See(view, seenAt, Now + (Game.Wish.Notes || Game.Wish.Targets.Count > 0 ? Steer : Taps) / 1000.0);
+                        Game.FishAt = s.FishX; if (view != null) Game.See(view, seenAt, Now + (Game.Wish.Notes || Game.Wish.Targets.Count > 0 ? Steer : Taps) / 1000.0);
                         if (PeekGame != null) PeekGame(seenAt, Game.Tap ? "tap" : "see");
                         if (Game.Tap) { Action(); Game.Tap = false; }
                         GameHits = Game.Hits;

@@ -443,7 +443,39 @@ static class RodsTest
     static double Clamp(double wide, double mid) { return Math.Max(wide / 2, Math.Min(1 - wide / 2, mid)); }
     static bool Say(System.Text.StringBuilder log, bool ok, string what) { log.AppendLine((ok ? "PASS" : "FAIL") + " " + what); return ok; }
 
-    public static bool Run(System.Text.StringBuilder log) { bool a = Black(log), b = Grey(log), c = Plate(log), d = Steer(log), e = Ask(log), f = Names(log), g = Shrinks(log), h = Cat(log); return a && b && c && d && e && f && g && h; }
+    public static bool Run(System.Text.StringBuilder log) { bool a = Black(log), b = Grey(log), c = Plate(log), d = Steer(log), e = Ask(log), f = Names(log), g = Shrinks(log), h = Cat(log), i = Arrows(log); return a && b && c && d && e && f && g && h && i; }
+
+    // Volleys left, right and close by, in a large and a small window: the bar and fish have to be read, and the lean has to go there while the fish stays on.
+    static bool Arrows(System.Text.StringBuilder log)
+    {
+        int good = 0, n = 0, early = 0, volleys = 0, calm = 0, still = 0; bool safe = true;
+        foreach (double k in new double[] { 1, 0.75 }) foreach (double place in new double[] { 0.25, 0.55, 0.76 })
+            {
+                Volley g = new Volley(); int w = (int)(778 * k), high = (int)(560 * k); Rectangle track = new Rectangle(0, (int)(450 * k), w, (int)(36 * k)); bool led = false; volleys++;
+                for (double t = 0; t < 1.6; t += 0.033)
+                {
+                    double wide = 0.41, mid = 0.5 + 0.05 * Math.Sin(t * 3), fish = 0.5 + 0.06 * Math.Sin(t * 2), l, r, x; double from = mid - wide / 2, to = mid + wide / 2;
+                    using (Bitmap b = new Bitmap(w, high, PixelFormat.Format32bppRgb))
+                    {
+                        using (Graphics c = Graphics.FromImage(b))
+                        {
+                            c.ScaleTransform((float)k, (float)k); c.Clear(Color.FromArgb(24, 92, 50)); for (int i = 0; i < 300; i++) Box(c, i * 53 % 778, i * 29 % 560, 9, 5, 14, 40, 24);
+                            Box(c, 0, 448, 778, 42, 190, 146, 70); Box(c, 0, 452, 778, 34, 42, 38, 117); Box(c, 10, 467, 758, 4, 100, 98, 205); // the arrows are drawn over the track but under the bar
+                            for (int i = 0; i < 7; i++) { double due = 0.95 + i * 0.07, go = (t - due + 0.15) / 0.15; if (go < 0 || t > due + 0.05) continue; go = Math.Min(1, go); int ax = (int)((place + 0.012 * (i % 3 - 1)) * 778), tip = (int)(go * 512); Box(c, ax - 6, tip - 100, 12, 72, 16, 16, 17); using (Brush q = new SolidBrush(Color.FromArgb(20, 20, 20))) c.FillPolygon(q, new Point[] { new Point(ax - 19, tip - 30), new Point(ax + 19, tip - 30), new Point(ax, tip) }); }
+                            Box(c, from * 778, 452, wide * 778, 34, 83, 72, 160); Box(c, fish * 778 - 3, 440, 7, 52, 10, 9, 10);
+                        }
+                        Frame f = Frame.FromBitmap(b); Frame reel = f.Cut(0, track.Y - (int)Math.Round(88 * k), w, (int)(166 * k)); n++;
+                        if (g.Fish(reel, out x) && Math.Abs(x - fish) < 0.008 && g.Bar(reel, out l, out r) && Math.Abs(l - from) < 0.01 && Math.Abs(r - to) < 0.01) good++; else if (Show) log.AppendLine("arrows k " + k + " t " + t);
+                        g.FishAt = fish; g.See(new View(f, 0, 0, track), t, t); bool leans = g.Wish.LeanFrom >= 0;
+                        if (t < 0.75) { still++; if (!leans) calm++; } else if (leans && t < 0.95 && g.Wish.LeanFrom < place && g.Wish.LeanTo > place) led = true;
+                        if (leans) { double at = ReelBrain.Lean(g.Wish.LeanFrom, g.Wish.LeanTo, fish, wide / 2); if (Math.Abs(at - fish) > wide / 2 * 0.51) safe = false; }
+                    }
+                }
+                if (led && g.Own) early++; else if (Show) log.AppendLine("arrows at " + place + " not seen in time");
+            }
+        bool names = MiniGame.For(RodName.Match("Immortal Halibut Harpoon")) is Volley && MiniGame.For(RodName.Match("Hatibut Harpoon")) is Volley && RodName.Match("Halibut Harpoon Gun") == "" && RodName.Match("4 Halibut Harpoon Gun") == "";
+        return Say(log, good >= n * 0.95 && early == volleys && calm == still && safe && names, "Halibut Harpoon: leans to " + early + " of " + volleys + " volleys before they land, never away from the fish, and the gun is not taken for the rod (" + good + " of " + n + " pictures read)");
+    }
 
     static bool Cat(System.Text.StringBuilder log)
     {
@@ -594,5 +626,93 @@ static class RodsTest
     {
         bool ok = RodName.Match("1 D.R.E.D.") == "D.R.E.D." && RodName.Match("DRED") == "D.R.E.D." && RodName.Match("Dreambreaker") == "Dreambreaker" && RodName.Match("Red Dread Dredge Hundred") == "" && RodName.Match("Wingripper") == "Wingripper" && RodName.Match("Darkheart") == "Darkheart" && RodName.Match("Splitbranch Twig") == Fork.Rod && RodName.Match("Darkened Haddock") == "" && MiniGame.For("Darkheart") is Dark && MiniGame.For("Wingripper") is Bat && MiniGame.For("D.R.E.D.") is Truck;
         return Say(log, ok, "knows Darkheart, Wingripper, D.R.E.D. and Splitbranch Twig by name");
+    }
+}
+// Halibut Harpoon: a few times in a reel a volley of black arrows shoots down, all close together, and every one that hits the bar adds
+// progress. The first ones show where the rest will land, so the bar leans that way, never further than the fish allows.
+class Volley : MiniGame
+{
+    readonly List<double[]> arrows = new List<double[]>(); // time, place
+    public int Seen; public double LastX, LastT = -9;
+    public Volley() { Doing = "catching the arrows"; }
+
+    // Its panel always has the same colours, so the bar and the marker can be read at once, whatever moves behind the panel.
+    int reads; double fish = 0.5; public override bool Own { get { return reads >= 2; } }
+    static readonly int[] Inside = { 8, 10, 12, 14, 16, 22, 24, 26 }, Across = { -3, 0, 3, 8, 12, 16, 22, 26, 30 };
+    static int Px(Frame f, int x, double y) { int yi = (int)Math.Round(y); return yi < 0 || yi >= f.H ? 0xFFFFFF : f.Px[yi * f.W + x]; }
+    static bool Close(int p, int r, int g, int b) { return Math.Abs(((p >> 16) & 255) - r) < 19 && Math.Abs(((p >> 8) & 255) - g) < 18 && Math.Abs((p & 255) - b) < 22; }
+    public override bool Bar(Frame f, out double left, out double right)
+    {
+        int w = f.W, first = -1, last = -1, run = 0, on = 0, off = 0; double k = w / 778.0; left = right = 0;
+        for (int x = 0; x < w; x++)
+        {
+            int bar = 0, track = 0; foreach (int y in Inside) { int p = Px(f, x, (88 + y) * k); if (Close(p, 83, 72, 160)) bar++; else if (Close(p, 42, 38, 117)) track++; }
+            if (track >= 5) off++; if (bar >= 5) { on++; if (++run >= 3) { if (first < 0) first = x - 2; last = x; } } else run = 0;
+        }
+        double n = (last - first + 1) / (double)w; if (first < 0 || on + off < 0.7 * w || n < 0.06 || on < 0.7 * (last - first)) return false;
+        left = Math.Max(0, first - 2 * k) / w; right = Math.Min(w, last + 1 + 2 * k) / w; return true;
+    }
+    public override bool Fish(Frame f, out double at)
+    {
+        int w = f.W, st = -1; double k = w / 778.0, best = 9; at = fish;
+        for (int x = 0; x <= w; x++)
+        {
+            int dark = 0; if (x < w) foreach (int y in Across) { int p = Px(f, x, (88 + y) * k); if (Math.Max((p >> 16) & 255, Math.Max((p >> 8) & 255, p & 255)) < 56) dark++; }
+            if (dark >= 8) { if (st < 0) st = x; continue; } if (st < 0) continue;
+            int n = x - st; double c = (st + x) / 2.0 / w; st = -1; if (n < 2 || n > 11 * k + 1) continue; if (Math.Abs(c - fish) < best) { best = Math.Abs(c - fish); at = c; }
+        }
+        double l, r; if (best > 1) return false; if (reads < 9 && Bar(f, out l, out r)) reads++; fish = at; return true;
+    }
+    public override Rectangle Area(Rectangle t) { double k = t.Width / 778.0; return Rectangle.FromLTRB(t.X, t.Y - (int)(850 * k), t.Right, t.Y + (int)(68 * k)); }
+
+    // Arrows still in the air: a straight, narrow, nearly upright black stroke where it was lighter a moment ago. Its line shows where it will land.
+    class Sky { public double T; public byte[] L; }
+    readonly List<Sky> skies = new List<Sky>(); const int Rows = 83; public int InAir; public double AirX, AirT = -9;
+    void Above(View v, double t, List<double> found)
+    {
+        int w = v.Track.Width; double k = v.K; Sky now = new Sky { T = t, L = new byte[Rows * w] };
+        for (int r = 0; r < Rows; r++) for (int x = 0; x < w; x++) { int p = v.At(v.Track.X + x, v.Track.Y - (20 + 10 * r) * k); now.L[r * w + x] = p < 0 ? (byte)255 : (byte)Math.Max((p >> 16) & 255, Math.Max((p >> 8) & 255, p & 255)); }
+        skies.RemoveAll(q => t - q.T > 0.3 || q.T > t); Sky old = null; foreach (Sky q in skies) if (t - q.T > 0.055) old = q; skies.Add(now); if (old == null) return;
+        List<double[]> chains = new List<double[]>(); // last row, place there, first row, place there, rows, rows that were lighter before
+        for (int r = 0; r < Rows; r++)
+        {
+            int st = -1, fresh = 0;
+            for (int x = 0; x <= w; x++)
+            {
+                if (x < w && now.L[r * w + x] < 44) { if (st < 0) { st = x; fresh = 0; } if (old.L[r * w + x] > now.L[r * w + x] + 22) fresh++; continue; }
+                if (st < 0) continue; int n = x - st; double c = (st + x) / 2.0; st = -1; if (n < 6 * k || n > 36 * k || fresh < 0.6 * n) continue;
+                double[] to = null; foreach (double[] q in chains) if (r - q[0] >= 1 && r - q[0] <= 2 && Math.Abs(c - q[1]) < 5.5 * k * (r - q[0]) + 2) to = q;
+                if (to == null) chains.Add(new double[] { r, c, r, c, 1 }); else { to[0] = r; to[1] = c; to[4]++; }
+            }
+        }
+        foreach (double[] q in chains)
+        {
+            double tall = q[0] - q[2] + 1; if (q[4] < 5 || tall > 16) continue; bool clear = q[4] >= 7;
+            double slope = (q[1] - q[3]) / Math.Max(1, q[0] - q[2]), c = (q[3] - slope * (q[2] + 5.5)) / w; if (Math.Abs(slope) < 4.5 * k && c > 0.02 && c < 0.98) found.Add(clear ? c : -c); // the strip under the lower rim is five and a half rows further down
+        }
+    }
+
+    static bool Gold(int p) { int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255; return p >= 0 && r > 95 && r > b + 35 && r >= g; }
+    static bool Black(int p) { return p >= 0 && ((p >> 16) & 255) < 62 && ((p >> 8) & 255) < 62 && (p & 255) < 66; }
+    // An arrowhead covers a piece of the panel's golden lower rim, and below that piece it is black all the way.
+    public override void See(View v, double t, double land)
+    {
+        int w = v.Track.Width, st = -1, gold = 0; double k = v.K; List<double> now = new List<double>();
+        for (int x = (int)(14 * k); x <= w - (int)(14 * k); x++)
+        {
+            bool rim = x == w - (int)(14 * k); for (double y = 36; y <= 42 && !rim; y++) rim = Gold(v.At(v.Track.X + x, v.Track.Y + y * k));
+            if (!rim) { if (st < 0) st = x; continue; }
+            gold++; if (st < 0) continue; int a = st, n = x - st; st = -1; if (n < 10 * k || n > 70 * k) continue;
+            int black = 0, all = 0; for (int q = a + n / 5; q < a + n - n / 5; q += 2) for (double y = 42; y <= 50; y += 2) { all++; if (Black(v.At(v.Track.X + q, v.Track.Y + y * k))) black++; }
+            double c = (a + n / 2.0) / w; if (black < 0.75 * all || Math.Abs(c - FishAt) < 0.017) continue; now.Add(c);
+        }
+        if (gold > 0.6 * w) foreach (double c in now) { arrows.Add(new double[] { t, c, 1 }); if (t - LastT > 0.05 || Math.Abs(c - LastX) > 0.02) Seen++; if (t - LastT > 1) Hits++; LastX = c; LastT = t; }
+        List<double> air = new List<double>(); Above(v, t, air); foreach (double a in air) { double c = Math.Abs(a); arrows.Add(new double[] { t, c, a > 0 ? 0 : -1 }); InAir++; AirX = c; AirT = t; }
+        if (arrows.Count > 0 && t - arrows[arrows.Count - 1][0] > 0.17) arrows.Clear(); // the volley is over: straight back to the fish
+        arrows.RemoveAll(q => t - q[0] > 0.5); if (arrows.Count == 0) { Wish.LeanFrom = -1; return; }
+        List<double> at = new List<double>(); foreach (double[] q in arrows) at.Add(q[1]); at.Sort(); double mid = at[at.Count / 2], from = mid - 0.04, to = mid + 0.04; double agree = 0;
+        foreach (double[] q in arrows) if (Math.Abs(q[1] - mid) < 0.1) { agree += q[2] >= 0 ? 2 : 1; if (q[2] > 0) { from = Math.Min(from, q[1]); to = Math.Max(to, q[1]); } }
+        if (agree < 2) { Wish.LeanFrom = -1; return; } // a single dark stroke in the scenery is not a volley
+        Wish.LeanFrom = Math.Max(0, from - 0.04); Wish.LeanTo = Math.Min(1, to + 0.04);
     }
 }
